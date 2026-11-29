@@ -9,7 +9,8 @@
 LiveClass AI employs a **Layered Service-Oriented Architecture (SOA)** combined with an **Event-Driven Real-Time WebSocket Bus (Socket.IO)**:
 
 1. **Presentation Layer (`public/`)**:
-   - Responsive Single-Page Application (SPA) serving three synchronized views:
+   - Responsive Single-Page Application (SPA) serving a unified **Course Directory Landing Screen (`#coursesScreen`)** when accessed via the general link (`/`) and three synchronized classroom workspace views:
+     - **Course Directory (`📚 All Courses` Landing Screen)**: Grid of course cards with live status badges (`🟢 Live Class Active` / `⚪ Offline`), enrolled student counts, `+ New Course` creation (`ADMIN`), and `📷 Scan Course QR` (`STUDENT`). Direct deep links (`?qr=...`, `?courseId=...`, `?pollId=...`) bypass the directory and open the target course directly.
      - **Lecturer Desktop Dashboard (`ADMIN` Projector View)**
      - **Lecturer Mobile Companion (`ADMIN` Smartphone Camera & Remote Control)**
      - **Student Mobile Web App (`STUDENT` View)**
@@ -86,8 +87,8 @@ flowchart TB
 | **`AttendanceService`** | `src/services/AttendanceService.js` | Manages multi-course enrollment on first QR scan, creates live sessions, computes Haversine GPS distance, processes mobile-to-PC classroom photo headcounts, flags over-registration alerts, supports manual attendance toggling, filters attendance history by student across all lectures, and generates CSV/Excel exports. |
 | **`QAService`** | `src/services/QAService.js` | Handles live and offline student questions (with optional anonymity and projector dismissal), multi-reply threads (`question_replies`), lecturer/student replies that trigger real-time `question:replied` OS push notifications to the student who asked, multi-filter Lecturer Question History (`getQuestionHistory`), and CSV history export (`exportQuestionsCSV`). |
 | **`PollService`** | `src/services/PollService.js` | Creates single-choice or multi-select (`allow_multiple`) polls with dynamic options, generates direct poll QR codes, records single or multi-option (`option_indices_json`) ballots per student, and aggregates vote counts and voter percentages exclusively for the lecturer's display. |
-| **`LLMService`** | `src/services/LLMService.js` | Interfaces with Google Gemini API (plus deterministic analytical fallback) for: (1) Lecture recording/transcript summarization with draft/publish workflow, (2) Server-side classroom photo head/face bounding-box detection (`detectPeopleInClassroomPhoto`) with deduplication and +10% occlusion compensation (`countPeopleInClassroomPhoto`), and (3) On-demand student homework deep review & cohort comparison. |
-| **`HomeworkService`** | `src/services/HomeworkService.js` | Creates assignments with configurable submission modes (`GITHUB_ONLY`, `FILE_OR_TEXT`, `BOTH`), fetches GitHub repo metadata when a repo link is submitted, stores student submissions, and triggers `LLMService` peer comparisons. |
+| **`LLMService`** | `src/services/LLMService.js` | Interfaces with Google Gemini API (using token-optimized English system prompts that output in the course/assignment language, plus deterministic analytical fallback) for: (1) Lecture recording/transcript summarization with draft/publish workflow, (2) Server-side classroom photo head/face bounding-box detection (`detectPeopleInClassroomPhoto`) with deduplication and +10% occlusion compensation (`countPeopleInClassroomPhoto`), and (3) Strict, critical, rubric-based student homework grading & anonymous cohort comparison (`reviewAndCompareHomework`) anchored directly to the lecturer's guideline file/link across any academic discipline. |
+| **`HomeworkService`** | `src/services/HomeworkService.js` | Creates assignments with lecturer guideline files (`reference_file_name`, `reference_file_content`, `reference_file_data_url`, `reference_file_mime`), reference links (`reference_url`), optional submission deadlines (`due_date`, enforced via `isAssignmentPastDue()`), and configurable submission modes (`BOTH`, `FILE_OR_TEXT`, `GITHUB_ONLY` / Link Only); extracts text from any public URL (`fetchUrlReferenceSummary`), stores student files/links/answers, triggers `LLMService` rubric reviews & peer comparisons, and exports a CSV grades table (`exportAssignmentGradesCSV`). |
 | **`UserManagementService`** | `src/services/UserManagementService.js` | Admin-only user directory and profile inspector: lists users with activity counts, updates user roles (`STUDENT`/`ADMIN`) with safety guards, manages course enrollments, and aggregates a user's attendance, questions, poll votes, and homework submissions. |
 
 ---
@@ -196,15 +197,26 @@ erDiagram
         int id PK
         int course_id FK
         string title
-        string submission_type "GITHUB_ONLY | FILE_OR_TEXT | BOTH"
+        string description
+        string submission_type "BOTH | FILE_OR_TEXT | GITHUB_ONLY"
+        string due_date "Nullable optional deadline"
+        string reference_url "Lecturer instruction link"
+        string reference_file_name "Lecturer instruction file"
+        string reference_file_content "Extracted guideline text"
+        string reference_file_data_url "Downloadable file data URL"
+        string reference_file_mime
     }
     SUBMISSIONS {
         int id PK
         int assignment_id FK
         int student_id FK
-        string repo_url
-        string content
-        string llm_review
-        string llm_comparison
+        string repo_url "Any submitted link/URL"
+        string file_name "Uploaded solution file"
+        string content "Written answer / extracted text"
+        string file_data_url "Downloadable solution file"
+        string file_mime
+        string llm_review "Critical rubric review & deductions"
+        string llm_comparison "Anonymous peer comparison"
+        int score "0-100 based on lecturer guidelines"
     }
 ```

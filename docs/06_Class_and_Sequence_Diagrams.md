@@ -86,11 +86,14 @@ classDiagram
         -DatabaseManager dbManager
         -LLMService llmService
         +constructor(dbManager: DatabaseManager, llmService: LLMService)
-        +createAssignment(courseId: number, title: string, description: string, submissionType: string, dueDate: string) Assignment
-        +submitHomework(assignmentId: number, studentId: number, repoUrl: string, content: string, fileName: string) Submission
+        +createAssignment(courseId: number, title: string, description: string, submissionType: string, dueDate: string, referenceOptions: Object) Assignment
+        +isAssignmentPastDue(assignment: Assignment) boolean
+        +submitHomework(params: SubmissionRequest) Submission
+        +fetchUrlReferenceSummary(targetUrl: string) string
         +fetchGitHubRepoSummary(repoUrl: string) string
         +generateOnDemandReview(submissionId: number) Submission
         +getAssignmentSubmissions(assignmentId: number) Submission[]
+        +exportAssignmentGradesCSV(assignmentId: number) string
     }
 
     class UserManagementService {
@@ -128,14 +131,14 @@ sequenceDiagram
     participant LLM as 🤖 CV / LLMService
     actor LecturerPC as 🖥️ Lecturer PC (Projector)
 
-    LecturerPC->>Server: POST /api/sessions (startSession with GPS lat/lng)
-    Server->>AttSvc: startSession(courseId, title, lat, lng, 60m)
+    LecturerPC->>Server: POST /api/sessions/start (startSession with GPS lat/lng)
+    Server->>AttSvc: startSession(courseId, title, lat, lng, 50m)
     AttSvc-->>LecturerPC: Returns Session + QR Code DataURL
 
     Student->>Server: Scans QR / Opens Session Link (POST /api/attendance/checkin)
     Server->>AttSvc: enrollStudent(courseId, studentId) [Auto-enrolls on Lecture 1]
     Server->>AttSvc: calculateHaversineDistance(lecturerGPS, studentGPS)
-    AttSvc-->>Server: Status: PRESENT (14.2m <= 60m)
+    AttSvc-->>Server: Status: PRESENT (14.2m <= 50m)
     Server-->>Student: 200 OK (Checked In & Enrolled)
     Server-->>LecturerPC: Socket.IO emit("attendance:updated", {registeredCount: 25})
 
@@ -230,7 +233,7 @@ sequenceDiagram
     Server-->>Student: Socket.IO emit("summary:published") — Appears on Course Page by Date
 ```
 
-### 2.5 Configurable Homework Submission & On-Demand LLM Peer Comparison
+### 2.5 Multi-Disciplinary Homework with Lecturer Guideline File/Link, Optional Deadline & Rigorous LLM Peer Comparison
 
 ```mermaid
 sequenceDiagram
@@ -240,18 +243,24 @@ sequenceDiagram
     participant HWSvc as 📂 HomeworkService
     participant LLM as 🤖 LLMService
 
-    LecturerPC->>Server: POST /api/assignments {submissionType: "BOTH" | "GITHUB_ONLY" | "FILE_OR_TEXT"}
-    Student->>Server: POST /api/submissions {assignmentId, repoUrl, content}
-    Server->>HWSvc: submitHomework(...)
-    HWSvc-->>Student: Submission Saved
+    LecturerPC->>Server: POST /api/assignments {title, description, submissionType, dueDate (optional), referenceUrl, referenceFile*}
+    Server->>HWSvc: createAssignment(courseId, title, description, submissionType, dueDate, referenceOptions)
+    HWSvc-->>Student: Assignment + Downloadable Guideline File/Link + Optional Due Date Badge Visible
 
-    Note over Student: Student clicks "Get LLM Review & Peer Comparison" whenever ready
+    Student->>Server: POST /api/submissions {assignmentId, repoUrl/linkUrl, fileName, fileDataUrl, content}
+    Server->>HWSvc: submitHomework(...) [Checks isAssignmentPastDue(assignment)]
+    HWSvc-->>Student: Submission Saved (or Rejected if Past Due Date)
+
+    Note over Student: Student clicks "Get AI Grade & Review" whenever ready
     Student->>Server: POST /api/submissions/:id/analyze
     Server->>HWSvc: generateOnDemandReview(submissionId)
-    HWSvc->>HWSvc: fetchGitHubRepoSummary(repoUrl) [If GitHub URL provided]
+    HWSvc->>HWSvc: fetchUrlReferenceSummary(assignment.reference_url & target.repo_url)
     HWSvc->>HWSvc: Load all peer submissions submitted so far for this assignment
-    HWSvc->>LLM: reviewAndCompareHomework(targetSubmission, peerSubmissions, assignment)
-    LLM-->>HWSvc: {llm_review, llm_comparison, score}
-    HWSvc-->>Student: Displays Deep Review + Anonymous Comparison to Class Peers
-    HWSvc-->>LecturerPC: Lecturer can also inspect all submissions & their LLM reviews
+    HWSvc->>LLM: reviewAndCompareHomework(targetSubmission, peerSubmissions, enrichedAssignment)
+    LLM-->>HWSvc: {llm_review (critical itemized deductions vs guidelines), llm_comparison, score (0-100)}
+    HWSvc-->>Student: Displays Rigorous Guideline-Based Score + Review + Anonymous Peer Comparison
+    HWSvc-->>LecturerPC: Lecturer inspects/downloads all submissions & their LLM reviews
+    LecturerPC->>Server: GET /api/assignments/:id/grades-export.csv
+    Server->>HWSvc: exportAssignmentGradesCSV(assignmentId)
+    HWSvc-->>LecturerPC: UTF-8 CSV Grades Spreadsheet Download (All Submitting Students)
 ```

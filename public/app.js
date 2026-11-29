@@ -28,7 +28,8 @@ const state = {
   hasUploadedPhoto: false,
   currentLiveModalQuestionId: null,
   swRegistration: null,
-  unreadStudentReplies: 0
+  unreadStudentReplies: 0,
+  showCoursesScreen: true
 };
 
 // Parse URL query parameters (?qr=TOKEN&courseId=1 or ?pollId=1)
@@ -36,6 +37,12 @@ const urlParams = new URLSearchParams(window.location.search);
 if (urlParams.get('qr')) state.pendingQrToken = urlParams.get('qr');
 if (urlParams.get('courseId')) state.activeCourseId = Number(urlParams.get('courseId'));
 if (urlParams.get('pollId')) state.pendingPollId = Number(urlParams.get('pollId'));
+
+// If the user enters the site via a specific link (e.g. QR code scan or poll link), go straight into that course;
+// otherwise, when entering via the general link (/), land on the Courses Directory screen first.
+if (state.pendingQrToken || urlParams.get('courseId') || state.pendingPollId) {
+  state.showCoursesScreen = false;
+}
 
 // ============================================================================
 // 1. AUDIO CHIME SYNTHESIZER & OS DESKTOP NOTIFICATIONS (Cross-Window Alerts)
@@ -105,8 +112,9 @@ async function initServiceWorkerAndNotifications() {
       navigator.serviceWorker.addEventListener('message', async (event) => {
         if (event.data && event.data.type === 'NOTIFICATION_CLICKED') {
           const data = event.data.data || {};
-          if (data.courseId && state.activeCourseId !== Number(data.courseId)) {
+          if (data.courseId) {
             state.activeCourseId = Number(data.courseId);
+            state.showCoursesScreen = false;
             await refreshDashboard();
           }
           if (state.user?.role === 'ADMIN') {
@@ -418,42 +426,114 @@ document.getElementById('btnLogout').addEventListener('click', () => {
   localStorage.removeItem('liveclass_user');
   if (window.google && google.accounts && google.accounts.id) google.accounts.id.disableAutoSelect();
   state.user = null;
-  closeSideNav();
-  document.getElementById('btnToggleSideNav')?.classList.add('hidden');
+  state.showCoursesScreen = !(state.pendingQrToken || urlParams.get('courseId') || state.pendingPollId);
+  closeSideNav(true);
+  document.body.classList.remove('sidebar-collapsed');
+  document.getElementById('mobileTopbar')?.classList.add('hidden');
   document.getElementById('userControls').classList.add('hidden');
+  document.getElementById('coursesScreen')?.classList.add('hidden');
   document.getElementById('adminDashboard').classList.add('hidden');
   document.getElementById('studentDashboard').classList.add('hidden');
   document.getElementById('authScreen').classList.remove('hidden');
   initGoogleSignIn();
 });
 
-document.getElementById('btnResetDemoData')?.addEventListener('click', async () => {
-  if (!confirm('Reset all courses, attendance, questions, polls, summaries, and homework to start a clean demo from zero?')) {
-    return;
-  }
-  await fetch('/api/admin/reset', { method: 'POST' });
-  state.activeCourseId = null;
-  state.activeSession = null;
-  state.activePoll = null;
-  await refreshDashboard();
-});
-
-socket.on('system:reset', async () => {
-  state.activeCourseId = null;
-  state.activeSession = null;
-  state.activePoll = null;
-  if (state.user) await refreshDashboard();
-});
-
 // ============================================================================
 // 3. DASHBOARD ROUTING & COURSE SELECTION
 // ============================================================================
+function escapeCourseHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function renderCoursesDirectoryScreen(listToUse) {
+  const grid = document.getElementById('coursesDirectoryGrid');
+  const subtitle = document.getElementById('coursesScreenSubtitle');
+  if (!grid) return;
+
+  const isAdmin = state.user?.role === 'ADMIN';
+  const enrolledIds = new Set((state.courses || []).map((c) => c.id));
+
+  if (subtitle) {
+    subtitle.textContent = isAdmin
+      ? 'Select a course to manage attendance, live questions, polls, AI lecture summaries, and homework.'
+      : 'Select one of your courses below to mark attendance, ask questions, vote in live polls, read summaries, or submit homework.';
+  }
+
+  if (!listToUse || listToUse.length === 0) {
+    grid.innerHTML = `
+      <div class="card courses-empty-state">
+        <span class="hero-icon">📚</span>
+        <h3>No Courses Available Yet</h3>
+        <p class="text-muted">
+          ${
+            isAdmin
+              ? 'Click "+ New Course" above to create your first course workspace.'
+              : 'You are not enrolled in any courses yet. Scan the lecturer QR code in class to enroll automatically.'
+          }
+        </p>
+      </div>
+    `;
+    return;
+  }
+
+  grid.innerHTML = listToUse
+    .map((c) => {
+      const isLive = Boolean(c.active_session_id);
+      const isEnrolled = enrolledIds.has(c.id);
+      const enrolledCount = c.enrolled_count !== undefined ? c.enrolled_count : null;
+      return `
+        <article class="card course-directory-card ${c.id === state.activeCourseId && !state.showCoursesScreen ? 'active' : ''}"
+                 onclick="enterCourseFromDirectory(${c.id})">
+          <div class="course-directory-card-top">
+            <span class="course-code-badge">${escapeCourseHtml(c.code)}</span>
+            <span class="status-badge ${isLive ? 'live' : 'closed'}">
+              ${isLive ? '🟢 Live Class Active' : '⚪ Offline'}
+            </span>
+          </div>
+          <h3 class="course-directory-title">${escapeCourseHtml(c.name)}</h3>
+          ${
+            c.description
+              ? `<p class="course-directory-desc text-muted">${escapeCourseHtml(c.description)}</p>`
+              : '<p class="course-directory-desc text-muted">Classroom workspace for attendance, Q&amp;A, live polls, AI summaries &amp; homework.</p>'
+          }
+          <div class="course-directory-footer">
+            <div class="course-directory-meta">
+              ${enrolledCount !== null ? `<span>👥 ${enrolledCount} Students</span>` : ''}
+              ${!isAdmin ? `<span>${isEnrolled ? '✅ Enrolled' : '🌐 Available'}</span>` : ''}
+            </div>
+            <button type="button" class="btn btn-sm btn-primary" onclick="event.stopPropagation(); enterCourseFromDirectory(${c.id})">
+              Enter Course →
+            </button>
+          </div>
+        </article>
+      `;
+    })
+    .join('');
+}
+
+window.enterCourseFromDirectory = async function (courseId) {
+  state.activeCourseId = Number(courseId);
+  state.showCoursesScreen = false;
+  await refreshDashboard();
+};
+
+window.openCoursesDirectory = async function () {
+  state.showCoursesScreen = true;
+  await refreshDashboard();
+  closeSideNav(true);
+};
+
 async function refreshDashboard() {
   if (!state.user) return;
 
   document.getElementById('authScreen').classList.add('hidden');
   document.getElementById('userControls').classList.remove('hidden');
-  document.getElementById('btnToggleSideNav')?.classList.remove('hidden');
+  document.getElementById('mobileTopbar')?.classList.remove('hidden');
   document.getElementById('userAvatar').src = state.user.picture;
   document.getElementById('userName').textContent = state.user.name;
 
@@ -463,6 +543,9 @@ async function refreshDashboard() {
 
   document.querySelectorAll('.admin-only').forEach((el) => {
     el.classList.toggle('hidden', state.user.role !== 'ADMIN');
+  });
+  document.querySelectorAll('.student-only').forEach((el) => {
+    el.classList.toggle('hidden', state.user.role !== 'STUDENT');
   });
 
   // Load courses
@@ -484,14 +567,37 @@ async function refreshDashboard() {
     opt.textContent = 'No Courses Yet — Click "+ Course" ➡️';
     courseSelect.appendChild(opt);
   } else {
+    if (state.showCoursesScreen) {
+      const placeholderOpt = document.createElement('option');
+      placeholderOpt.value = '';
+      placeholderOpt.textContent = '— Select a Course —';
+      placeholderOpt.selected = true;
+      courseSelect.appendChild(placeholderOpt);
+    }
     listToUse.forEach((c) => {
       const opt = document.createElement('option');
       opt.value = c.id;
       opt.textContent = `${c.code} — ${c.name}`;
-      if (c.id === state.activeCourseId) opt.selected = true;
+      if (!state.showCoursesScreen && c.id === state.activeCourseId) opt.selected = true;
       courseSelect.appendChild(opt);
     });
   }
+
+  const backToCoursesBtn = document.getElementById('btnBackToCourses');
+  if (backToCoursesBtn) {
+    backToCoursesBtn.classList.toggle('active', Boolean(state.showCoursesScreen));
+  }
+
+  renderCoursesDirectoryScreen(listToUse);
+
+  if (state.showCoursesScreen) {
+    document.getElementById('coursesScreen')?.classList.remove('hidden');
+    document.getElementById('adminDashboard').classList.add('hidden');
+    document.getElementById('studentDashboard').classList.add('hidden');
+    return;
+  }
+
+  document.getElementById('coursesScreen')?.classList.add('hidden');
 
   if (state.user.role === 'ADMIN') {
     document.getElementById('studentDashboard').classList.add('hidden');
@@ -505,8 +611,26 @@ async function refreshDashboard() {
 }
 
 document.getElementById('courseSelect').addEventListener('change', async (e) => {
+  if (!e.target.value) {
+    state.showCoursesScreen = true;
+    await refreshDashboard();
+    return;
+  }
   state.activeCourseId = Number(e.target.value);
+  state.showCoursesScreen = false;
   await refreshDashboard();
+});
+
+document.getElementById('btnBackToCourses')?.addEventListener('click', () => {
+  window.openCoursesDirectory();
+});
+
+document.getElementById('btnCoursesScreenNewCourse')?.addEventListener('click', () => {
+  document.getElementById('newCourseModal').classList.remove('hidden');
+});
+
+document.getElementById('btnCoursesScreenScanQr')?.addEventListener('click', () => {
+  document.getElementById('btnSimulateFirstQrScan')?.click();
 });
 
 // Create New Course Modal
@@ -529,6 +653,7 @@ document.getElementById('createCourseForm').addEventListener('submit', async (e)
   const data = await res.json();
   if (data.course) {
     state.activeCourseId = data.course.id;
+    state.showCoursesScreen = false;
     document.getElementById('newCourseModal').classList.add('hidden');
     e.target.reset();
     await refreshDashboard();
@@ -600,19 +725,23 @@ document.addEventListener('keydown', (e) => {
 });
 
 // Admin Tabs Navigation
-document.querySelectorAll('.tab-btn').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'));
+document.querySelectorAll('.tab-btn[data-tab]').forEach((btn) => {
+  btn.addEventListener('click', async () => {
+    document.querySelectorAll('.tab-btn[data-tab]').forEach((b) => b.classList.remove('active'));
     document.querySelectorAll('.tab-panel').forEach((p) => p.classList.remove('active'));
     btn.classList.add('active');
     document.getElementById(btn.dataset.tab).classList.add('active');
+    if (state.showCoursesScreen) {
+      state.showCoursesScreen = false;
+      await refreshDashboard();
+    }
     closeSideNav(true);
   });
 });
 
 // Student Tabs Navigation (One Feature Per Tab)
 document.querySelectorAll('.student-tab-btn').forEach((btn) => {
-  btn.addEventListener('click', () => {
+  btn.addEventListener('click', async () => {
     document.querySelectorAll('.student-tab-btn').forEach((b) => b.classList.remove('active'));
     document.querySelectorAll('.stu-tab-panel').forEach((p) => p.classList.remove('active'));
     btn.classList.add('active');
@@ -624,6 +753,10 @@ document.querySelectorAll('.student-tab-btn').forEach((btn) => {
         badge.textContent = '0';
         badge.classList.add('hidden');
       }
+    }
+    if (state.showCoursesScreen) {
+      state.showCoursesScreen = false;
+      await refreshDashboard();
     }
     closeSideNav(true);
   });
@@ -917,10 +1050,8 @@ async function startLiveSessionWithGps() {
   // Call getDeviceGpsPosition FIRST and synchronously inside the click gesture so iOS Safari/Chrome always shows the popup!
   const gpsPromise = getDeviceGpsPosition(10000);
 
-  const title =
-    document.getElementById('newSessionTitle').value.trim() ||
-    `Live Lecture (${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`;
-  const maxDistanceMeters = Number(document.getElementById('newSessionRadius').value || 60);
+  const title = `Live Lecture (${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`;
+  const maxDistanceMeters = 50;
 
   const startBtn = document.getElementById('btnStartSession');
   const gpsErrorBox = document.getElementById('adminGpsErrorBanner');
@@ -2799,13 +2930,18 @@ document.getElementById('createAssignmentForm').addEventListener('submit', async
 async function renderAdminAssignments(assignments) {
   const sel = document.getElementById('adminAssignmentSelect');
   const infoBox = document.getElementById('adminSelectedAssignmentInfo');
+  const exportBtn = document.getElementById('btnExportAssignmentGradesCsv');
   sel.innerHTML = '';
   if (assignments.length === 0) {
+    state.selectedAssignmentId = null;
+    if (exportBtn) exportBtn.disabled = true;
     if (infoBox) infoBox.innerHTML = '';
     document.getElementById('adminSubmissionsList').innerHTML =
       '<p class="card-desc">No assignments created yet.</p>';
     return;
   }
+
+  if (exportBtn) exportBtn.disabled = false;
 
   if (!state.selectedAssignmentId || !assignments.some((a) => a.id === state.selectedAssignmentId)) {
     state.selectedAssignmentId = assignments[0].id;
@@ -2825,6 +2961,19 @@ async function renderAdminAssignments(assignments) {
 document.getElementById('adminAssignmentSelect').addEventListener('change', async (e) => {
   state.selectedAssignmentId = Number(e.target.value);
   await loadAdminSubmissionsForSelected(state.selectedAssignmentId);
+});
+
+window.exportAssignmentGradesCsv = function (assignmentId = null) {
+  const targetId = Number(assignmentId || state.selectedAssignmentId || document.getElementById('adminAssignmentSelect')?.value);
+  if (!targetId) {
+    alert('Please select an assignment first.');
+    return;
+  }
+  window.open(`/api/assignments/${targetId}/grades-export.csv`, '_blank');
+};
+
+document.getElementById('btnExportAssignmentGradesCsv')?.addEventListener('click', () => {
+  window.exportAssignmentGradesCsv();
 });
 
 async function loadAdminSubmissionsForSelected(assignmentId) {
@@ -2973,7 +3122,10 @@ function renderStudentEnrolledCourses() {
 
 window.selectStudentCourse = async function (courseId) {
   state.activeCourseId = courseId;
+  state.showCoursesScreen = false;
   document.getElementById('courseSelect').value = courseId;
+  document.getElementById('coursesScreen')?.classList.add('hidden');
+  document.getElementById('studentDashboard').classList.remove('hidden');
   await loadStudentCourseData();
 };
 
@@ -3051,6 +3203,10 @@ async function performStudentCheckIn(qrTokenOverride = null) {
 
     state.pendingQrToken = null;
     const c = data.checkIn;
+    if (c.course_id) {
+      state.activeCourseId = c.course_id;
+      state.showCoursesScreen = false;
+    }
     const coordsText = `(${studentGps.lat.toFixed(5)}, ${studentGps.lng.toFixed(5)})`;
     if (c.verified) {
       resBox.className = 'alert alert-success mt-12';
@@ -3617,6 +3773,20 @@ socket.on('submission:updated', () => {
   if (!state.user) return;
   if (state.user.role === 'ADMIN') {
     if (state.selectedAssignmentId) loadAdminSubmissionsForSelected(state.selectedAssignmentId);
+  }
+});
+
+socket.on('course:created', async () => {
+  if (!state.user) return;
+  if (state.showCoursesScreen) {
+    await refreshDashboard();
+  }
+});
+
+socket.on('session:updated', async () => {
+  if (!state.user) return;
+  if (state.showCoursesScreen) {
+    await refreshDashboard();
   }
 });
 

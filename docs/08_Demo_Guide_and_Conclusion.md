@@ -14,10 +14,11 @@ This step-by-step script is designed for presenting **LiveClass AI** live in cla
 
 ---
 
-### Minute 0:00 – 1:30 | Sign-In & Multi-Course Dashboard
-1. Sign in on the laptop as the lecturer — with **Google** (`1234amiram@gmail.com`) or with email/password (`admin@test.com` / `1234`).
-2. Show the **Multi-Course Switcher** at the top (`Introduction to Software Engineering - Ex2`, `Algorithms & Data Structures`). Use `admin@test.com` (lecturer) on the laptop and `test1@test.com` / `test2@test.com` / `test3@test.com` (students) on other devices — password `1234`.
-3. Click **"Start Live Lecture Session"** -> the system captures the classroom GPS coordinates and projects a large **Session QR Code** on the projector.
+### Minute 0:00 – 1:30 | Sign-In, Course Directory Landing Screen & Multi-Course Dashboard
+1. Open the general site link (`http://localhost:3000/`) and sign in on the laptop as the lecturer — with **Google** (`1234amiram@gmail.com`) or with email/password (`admin@test.com` / `1234`).
+2. Point out that entering via the **general link (`/`)** opens the **Course Directory (`📚 Course Directory`) screen**, displaying all courses (`CS-204 — Software Engineering & Deep Design`, `CS-301 — Algorithms & Data Structures`) with their live session status, description, enrolled student count, and a **`+ New Course`** button. (Users can return to this directory at any time via **`📚 All Courses`** in the sidebar, while scanning a session/poll QR code jumps directly into that course!).
+3. Click **`Enter Course →`** on a course card (or use the sidebar **Active Course Switcher**). Use `admin@test.com` (lecturer) on the laptop and `test1@test.com` / `test2@test.com` / `test3@test.com` (students) on other devices — password `1234`.
+4. Click **"▶ Start Class"** -> the system captures the classroom GPS coordinates and projects a large **Session QR Code** on the projector.
 
 ### Minute 1:30 – 4:00 | Feature 1: Dual-Factor Attendance, Phone Admin Camera & History Filter
 1. **First-Lecture QR Scan**: Open the student view on a smartphone (or a second browser window), scan/click the session link.
@@ -48,10 +49,10 @@ This step-by-step script is designed for presenting **LiveClass AI** live in cla
 2. Click **"Generate AI Summary"** -> show how the LLM produces a structured summary that **automatically includes the live Q&A questions asked during the lecture**.
 3. Edit a line in the draft and click **"Publish to Course"** -> on a student device (e.g. `test1@test.com`) show the published summary listed under the course's Lecture Summaries tab by date.
 
-### Minute 8:30 – 10:00 | Feature 5: Configurable Homework & On-Demand LLM Peer Comparison
-1. Show the Lecturer Assignment creation panel where the lecturer selects allowed submission format: **GitHub Repo Link**, **File/Code/Text**, or **Both**.
-2. In the Student view, submit a GitHub repository link (using one of the repos from the lecturer's supplementary list) or code solution, and click **"Get LLM Review & Peer Comparison"**.
-3. Show the generated deep review and **anonymous comparison against all peers who submitted so far**, then go back to the lecturer laptop to show how the teacher can inspect all student submissions and their LLM reviews.
+### Minute 8:30 – 10:00 | Feature 5: Multi-Disciplinary Homework, Guideline File/Link, Optional Deadline & Rigorous LLM Peer Comparison
+1. Show the Lecturer Assignment creation panel where the lecturer opens an assignment for **any academic subject**, uploads an **Instruction / Questions File** and/or **Instruction Link**, optionally sets a **Submission Due Date / Deadline** (or leaves it empty for no deadline), and selects the allowed submission format: **File Upload, Link / URL, or Text**, **File / Text Only**, or **Link / URL Only**.
+2. In the Student view, show how the student can view/download the lecturer's attached instruction file or link and see the deadline badge (`📅 Submit By: ...` or `📅 No Deadline`). Submit a solution (any link such as Google Docs/Drive/Git, any uploaded file such as PDF/Word/Image/Code, or written answer) and click **"🤖 Get AI Grade & Review"**.
+3. Show the generated **critical, rubric-based score (`0–100`) and itemized point-deduction review** anchored directly to the lecturer's guideline file/link, plus the **anonymous comparison against all peers who submitted so far**. Then switch back to the lecturer laptop to show how the lecturer can inspect/download all student submissions, view their LLM reviews, and click **"📥 Export Grades CSV"** to download a complete grades table.
 
 ---
 

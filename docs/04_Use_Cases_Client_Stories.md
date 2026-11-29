@@ -15,7 +15,7 @@ flowchart LR
     end
 
     subgraph LiveClass_AI["LiveClass AI Platform"]
-        UC1["UC-01: Sign-In (Google / Email) & First-Scan Course Enrollment"]
+        UC1["UC-01: Sign-In, Browse Course Directory & First-Scan Course Enrollment"]
         UC2["UC-02: Dual-Factor Attendance (QR + GPS)"]
         UC3["UC-03: Mobile Admin Classroom Photo Count & Fraud Alert"]
         UC4["UC-04: View/Edit Attendance History & Filter by Student"]
@@ -52,15 +52,15 @@ flowchart LR
 
 | ID | Actor | User Story | Acceptance Criteria |
 | :--- | :--- | :--- | :--- |
-| **US-01** | Student | *As a student in the first lecture, I want to scan the lecturer's QR code once after signing in (Google or email/password) so that I am both enrolled in the course and marked present.* | Course appears permanently in "My Courses" from Lecture #2 onward. |
-| **US-02** | Student | *As an enrolled student in Lecture #2+, I want to mark attendance either by scanning the QR or clicking into the course on the website while in class.* | Server validates active session + Haversine GPS distance $\le 60\text{m}$. |
+| **US-01** | Student & Lecturer | *As a user entering the site via the general link (`/`), I want to land on a Course Directory screen showing all my courses (with live session status and student counts) so I can pick which course to enter, while a first-lecture QR scan takes me directly into that course and auto-enrolls me.* | General link (`/`) opens the Course Directory (`📚 All Courses`); direct links (`?qr=...`, `?courseId=...`, `?pollId=...`) jump straight into the course; enrolled courses appear permanently in the directory from Lecture #2 onward. |
+| **US-02** | Student | *As an enrolled student in Lecture #2+, I want to mark attendance either by scanning the QR or selecting the course from the Course Directory / "My Courses" on the website while in class.* | Server validates active session + Haversine GPS distance $\le 50\text{m}$. |
 | **US-03** | Lecturer | *As a lecturer, I want to snap a photo of the classroom from my phone (connected as Admin) and have the AI headcount appear live on my laptop screen.* | Photo uploads to server, counts people, updates PC via Socket.IO, and alerts if `Registered > Photo Count`. |
 | **US-04** | Lecturer | *As a lecturer, I want to manually edit attendance and filter the attendance history by a specific student across all lectures.* | Online table filters by student or session and exports to Excel/CSV. |
 | **US-05** | Student | *As a student who is shy to interrupt, I want to send an anonymous question from my phone that triggers an OS Push Notification and chime on the lecturer's computer even when the lecturer is outside the website (presenting PowerPoint).* | Chime plays, OS push notification fires over PowerPoint (`requireInteraction: true`), and projector modal lets the lecturer reply in writing or dismiss after answering verbally. |
 | **US-06** | Student & Lecturer | *As a lecturer or student, I want to reply to questions inside the website so the student who asked immediately receives an OS Push Notification, and as a lecturer I want to filter and export the full question history.* | Replying emits `question:replied` and triggers an OS push notification on the asking student's device; lecturer filters question history by course, session, status, student/anonymous, or search query, and exports CSV. |
 | **US-07** | Lecturer | *As a lecturer, I want to launch a quick poll on the spot—adding options with a `+` button and choosing whether students can select one or multiple answers—and show the live bar chart only on my projector screen.* | Dynamic option inputs (`+ Add Option`), single/multi-select toggle (`allow_multiple`); students vote via session link or poll QR; phone shows confirmation only; projector shows live chart. |
 | **US-08** | Lecturer | *As a lecturer, I want to click "Start Recording" (or upload a recording), review the AI-generated summary (including live Q&A), and publish it to the course page.* | Draft summary is editable by lecturer; once published, all enrolled students see it by lecture date. |
-| **US-09** | Student | *As a student, I want to upload my homework (GitHub repo or file/code) and click "Get LLM Review & Comparison" whenever I want.* | LLM analyzes submission, compares anonymously to all peers submitted so far; lecturer can also view all submissions and reviews. |
+| **US-09** | Student & Lecturer | *As a lecturer, I want to upload an instruction file or link (visible to students) and optionally set a submission due date for an assignment in any academic subject; as a student, I want to view the instructions, upload any file or link before the deadline, and click "Get AI Grade & Review" to receive a critical, rubric-based score and peer comparison; and as a lecturer I want to download a grades CSV table.* | Students can view/download the lecturer's instruction file/link; late submissions after an optional `due_date` are blocked; LLM grades critically with itemized point deductions strictly based on the lecturer's guideline file/link and compares anonymously to peers; lecturer can download all submitted files and export grades CSV. |
 
 ---
 
@@ -95,12 +95,16 @@ flowchart LR
 - **Lecturer Question History Flow**:
   1. Lecturer opens the **`💬 2. Questions`** tab and filters the complete question history by scope (`Current Course` / `All My Courses`), lecture session (`All`, `Live Only`, `Offline Only`, or specific session), status (`Pending`, `Answered in Writing`, `Answered Verbally`), student/anonymous author, or free-text search, and can export the filtered archive to CSV (`📥 Export History CSV`).
 
-### UC-09: Configurable Homework & On-Demand LLM Peer Comparison
+### UC-09: Multi-Disciplinary Homework with Lecturer Guideline File/Link, Optional Deadline & Rigorous LLM Peer Comparison
 - **Primary Actors**: Lecturer, Student, Gemini LLM Engine.
 - **Main Success Scenario**:
-  1. Lecturer creates an assignment specifying allowed format (`GITHUB_ONLY`, `FILE_OR_TEXT`, or `BOTH`).
-  2. Student submits their solution (e.g., GitHub repository URL and/or code/text).
-  3. Student clicks **"Get LLM Review & Peer Comparison"**.
-  4. Server retrieves the student's submission content (fetching repository README/structure if a GitHub URL is provided) plus all other submissions currently stored for that assignment.
-  5. `LLMService` generates a deep architectural review and an anonymized comparison against peers who submitted up to that point.
-  6. Both the student (on their submission card) and the lecturer (in the assignment submissions inspector) can view the detailed markdown feedback.
+  1. Lecturer creates an assignment for any course/subject, optionally uploads an **Instruction File** (questions/rubric document) and/or **Instruction Link**, optionally sets a **Submission Due Date (`due_date`)**, and selects the allowed submission format (`BOTH`, `FILE_OR_TEXT`, or `GITHUB_ONLY` / Link Only).
+  2. Student opens the Homework tab, views/downloads the lecturer's instruction file or opens the instruction link, and sees the deadline badge (`📅 Submit By: ...` or `📅 No Deadline`).
+  3. Student submits their solution (any link/URL such as Google Docs/Drive/Canva/Git, any uploaded file such as PDF/Word/Image/Code, and/or written text). The server verifies that the optional `due_date` has not passed.
+  4. Student clicks **"Get AI Grade & Review (Based on Guidelines & Peers)"**.
+  5. Server retrieves the lecturer's guideline file/link content and the student's submission content (fetching text from external URLs via `fetchUrlReferenceSummary` and attaching binary files/PDFs inline) plus all other peer submissions currently stored for that assignment.
+  6. `LLMService.reviewAndCompareHomework()` evaluates the submission in a **strict, critical, yet fair grading mode** anchored directly to the lecturer's guidelines, producing an itemized point-deduction review, a realistic score (`0–100`), and an anonymized comparison against peers who submitted up to that point.
+  7. Both the student (on their submission card) and the lecturer (in the assignment submissions inspector) can view the detailed markdown feedback and download attached files.
+  8. Lecturer selects an assignment in the Homework pane and clicks **`📥 Export Grades CSV`** (`GET /api/assignments/:id/grades-export.csv`) to download an Excel-compatible grades table containing all students who submitted that assignment.
+- **Extensions (Alternative Flows)**:
+  - **3a. Submission After Optional Deadline (`Date.now() > due_date`)**: The student UI disables the submission form with a `⛔ Submission Closed (Past Due Date)` banner, and `HomeworkService.submitHomework()` rejects late submissions with an explicit deadline error.

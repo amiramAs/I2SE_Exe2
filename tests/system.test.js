@@ -96,7 +96,7 @@ describe('LiveClass AI — End-to-End Software Components & OOP Classes Verifica
       'Lecture 1: OOP Intro',
       32.1045,
       35.2075,
-      60
+      50
     );
     assert.equal(session1.is_active, 1);
 
@@ -109,7 +109,7 @@ describe('LiveClass AI — End-to-End Software Components & OOP Classes Verifica
     });
     assert.equal(checkIn1.checkIn.verified, true);
     assert.equal(checkIn1.checkIn.status, 'PRESENT');
-    assert.ok(checkIn1.checkIn.distance_meters <= 60);
+    assert.ok(checkIn1.checkIn.distance_meters <= 50);
 
     // Confirm auto-enrollment so course now appears in Student 1's "My Courses"
     const studentCourses = attendanceService.getCoursesForUser(student1.id, 'STUDENT');
@@ -125,7 +125,7 @@ describe('LiveClass AI — End-to-End Software Components & OOP Classes Verifica
     });
     assert.equal(checkIn2.checkIn.verified, false);
     assert.equal(checkIn2.checkIn.status, 'OUT_OF_RANGE');
-    assert.ok(checkIn2.checkIn.distance_meters > 60);
+    assert.ok(checkIn2.checkIn.distance_meters > 50);
 
     // Missing or blocked GPS coordinates must throw an error (no mock fallback)
     assert.throws(
@@ -367,6 +367,13 @@ describe('LiveClass AI — End-to-End Software Components & OOP Classes Verifica
     assert.ok(analyzed.llm_review.includes('Assignment1_Questions.txt'));
     assert.ok(analyzed.llm_comparison.includes('1 Peer Submission'));
     assert.ok(analyzed.score >= 70);
+
+    // Export assignment grades table (CSV) for all students who submitted the assignment
+    const gradesCsv = homeworkService.exportAssignmentGradesCSV(assignment.id);
+    assert.ok(gradesCsv.includes('Student One'));
+    assert.ok(gradesCsv.includes('Student Two'));
+    assert.ok(gradesCsv.includes(String(analyzed.score)));
+    assert.ok(gradesCsv.includes('Not Graded'));
   });
 
   test('TC-UM-01..03: UserManagementService lists users, retrieves full student activity profile, manages course enrollments, and enforces role change safeguards', () => {

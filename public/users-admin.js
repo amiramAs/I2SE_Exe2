@@ -345,7 +345,7 @@ socket.on('user:updated', async ({ userId }) => {
 });
 
 // Keep activity fresh while the tab is open
-['attendance:updated', 'question:new', 'poll:results_updated', 'submission:updated', 'course:created', 'system:reset'].forEach(
+['attendance:updated', 'question:new', 'poll:results_updated', 'submission:updated', 'course:created'].forEach(
   (evt) => {
     socket.on(evt, () => {
       if (state.user && state.user.role === 'ADMIN' && umTabIsOpen()) loadUsersAdmin();

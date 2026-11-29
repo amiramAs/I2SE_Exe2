@@ -53,7 +53,7 @@ class DatabaseManager {
         qr_token TEXT UNIQUE NOT NULL,
         lecturer_lat REAL NOT NULL DEFAULT 32.1045,
         lecturer_lng REAL NOT NULL DEFAULT 35.2075,
-        max_distance_meters INTEGER NOT NULL DEFAULT 60,
+        max_distance_meters INTEGER NOT NULL DEFAULT 50,
         photo_headcount INTEGER,
         photo_data_url TEXT,
         is_active INTEGER NOT NULL DEFAULT 1,
@@ -263,26 +263,6 @@ class DatabaseManager {
         insertUser.run(email, name, avatar(name, role === 'ADMIN' ? '2563eb' : '0f766e'), role, pwHash);
       }
     }
-  }
-
-  /**
-   * Wipes all courses, sessions, attendance, questions, polls, summaries, and homework
-   * so the site is 100% clean for starting a demo from scratch!
-   */
-  resetAllDataForCleanDemo() {
-    this.db.exec(`
-      DELETE FROM poll_votes;
-      DELETE FROM polls;
-      DELETE FROM question_replies;
-      DELETE FROM questions;
-      DELETE FROM attendance;
-      DELETE FROM lecture_summaries;
-      DELETE FROM submissions;
-      DELETE FROM assignments;
-      DELETE FROM enrollments;
-      DELETE FROM sessions;
-      DELETE FROM courses;
-    `);
   }
 
   close() {

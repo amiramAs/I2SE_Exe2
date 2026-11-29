@@ -21,46 +21,6 @@
 </head>
 
 <body>
-  <!-- MINIMAL TOP BAR -->
-  <header class="topbar">
-    <div class="brand">
-      <button type="button" id="btnToggleSideNav" class="hamburger-btn hidden" aria-label="Toggle Menu"
-        title="Open navigation menu">
-        <span class="hamburger-icon">☰</span>
-      </button>
-      <span class="brand-logo">🎓</span>
-      <h1>LiveClass AI</h1>
-    </div>
-
-    <div id="userControls" class="user-controls hidden">
-      <div class="ui-variant-switcher" role="group" aria-label="UI Design Variation">
-        <span class="ui-variant-label">🎨 Design:</span>
-        <button type="button" class="ui-variant-btn active" data-uivariant="a"
-          title="Variation A: Clean Light SaaS">A</button>
-        <button type="button" class="ui-variant-btn" data-uivariant="b"
-          title="Variation B: Contrast Slate Sidebar">B</button>
-        <button type="button" class="ui-variant-btn" data-uivariant="c"
-          title="Variation C: Minimal Monochrome">C</button>
-      </div>
-
-      <div class="course-selector-wrap">
-        <select id="courseSelect" class="select-input"></select>
-        <button id="btnNewCourseModal" class="btn btn-sm btn-outline admin-only">+ Course</button>
-      </div>
-
-      <div class="user-badge">
-        <img id="userAvatar" src="" alt="avatar" class="avatar" />
-        <span id="userName"></span>
-        <span id="userRoleBadge" class="role-pill"></span>
-      </div>
-      <button id="btnResetDemoData" class="btn btn-sm btn-outline admin-only"
-        title="Wipe all courses, attendance, questions, polls & homework to start a fresh demo from zero">
-        🧹 Reset All (Clean Start)
-      </button>
-      <button id="btnLogout" class="btn btn-sm btn-ghost">Sign Out</button>
-    </div>
-  </header>
-
   <!-- FLOATING IN-APP PUSH TOAST CONTAINER -->
   <div id="pushToastContainer" class="push-toast-container"></div>
 
@@ -87,8 +47,11 @@
     </div>
   </div>
 
+  <!-- MOBILE SIDEBAR BACKDROP OVERLAY -->
+  <div id="sideNavBackdrop" class="side-nav-backdrop hidden"></div>
+
   <!-- ========================================================================
-       CLEAN GOOGLE SIGN-IN SCREEN (NO NAME/EMAIL TEXT FIELDS)
+       CLEAN SIGN-IN SCREEN
        ======================================================================== -->
   <main id="authScreen" class="auth-container">
     <div class="auth-card">
@@ -144,53 +107,157 @@
     </div>
   </main>
 
-  <!-- MOBILE SIDEBAR BACKDROP OVERLAY -->
-  <div id="sideNavBackdrop" class="side-nav-backdrop hidden"></div>
-
   <!-- ========================================================================
-       LECTURER (ADMIN) DASHBOARD — SIDEBAR NAVIGATION + MAIN CONTENT
+       APP SHELL: FULL-HEIGHT SIDEBAR COLUMN + WORKSPACE
        ======================================================================== -->
-  <main id="adminDashboard" class="dashboard-container dashboard-with-sidebar hidden">
-    <aside class="sidebar-panel" aria-label="Lecturer Navigation">
-      <div class="sidebar-header">
-        <span class="sidebar-title">📋 Lecturer Menu</span>
-        <button type="button" class="sidebar-close-btn" data-close-sidenav aria-label="Close Menu">✕</button>
+  <div id="appShell" class="app-shell">
+    <!-- UNIFIED FULL-HEIGHT SIDEBAR (Brand, Course Switcher, Navigation, User Profile Footer) -->
+    <aside id="userControls" class="sidebar-panel hidden" aria-label="App Navigation">
+      <div class="sidebar-top">
+        <div class="sidebar-brand-row">
+          <div class="brand">
+            <span class="brand-logo">🎓</span>
+            <h1>LiveClass AI</h1>
+          </div>
+          <button type="button" class="sidebar-close-btn" data-close-sidenav aria-label="Collapse Menu"
+            title="Hide sidebar">✕</button>
+        </div>
+
+        <!-- Course Workspace Switcher inside Sidebar -->
+        <div class="sidebar-course-box">
+          <div class="sidebar-section-head">
+            <span class="sidebar-section-label">Active Course</span>
+            <button id="btnNewCourseModal" class="btn-link-sm admin-only">+ New</button>
+          </div>
+          <select id="courseSelect" class="select-input sidebar-course-select"></select>
+        </div>
       </div>
-      <nav class="feature-tabs">
-        <button class="tab-btn active" data-tab="admin-attendance">
-          <span class="tab-icon">📍</span>
-          <span class="tab-label">1. Attendance</span>
+
+      <!-- Navigation Links (Lecturer vs Student) -->
+      <div class="sidebar-nav-scroll">
+        <span class="sidebar-section-label sidebar-nav-heading">Workspace</span>
+
+        <!-- Return to Courses Overview Screen -->
+        <button id="btnBackToCourses" type="button" class="tab-btn" style="margin-bottom:6px">
+          <span class="tab-icon">📚</span>
+          <span class="tab-label">All Courses</span>
         </button>
-        <button class="tab-btn" data-tab="admin-qa">
-          <span class="tab-icon">💬</span>
-          <span class="tab-label">2. Questions</span>
-          <span id="adminQaBadge" class="badge">0</span>
-        </button>
-        <button class="tab-btn" data-tab="admin-polls">
-          <span class="tab-icon">📊</span>
-          <span class="tab-label">3. Polls</span>
-        </button>
-        <button class="tab-btn" data-tab="admin-summary">
-          <span class="tab-icon">🎙️</span>
-          <span class="tab-label">4. Lecture Summary</span>
-        </button>
-        <button class="tab-btn" data-tab="admin-homework">
-          <span class="tab-icon">📂</span>
-          <span class="tab-label">5. Homework</span>
-        </button>
-        <button class="tab-btn" data-tab="admin-users">
-          <span class="tab-icon">👥</span>
-          <span class="tab-label">6. Users</span>
-        </button>
-      </nav>
+
+        <!-- Lecturer 6 Feature Tabs -->
+        <nav class="feature-tabs admin-only">
+          <button class="tab-btn active" data-tab="admin-attendance">
+            <span class="tab-icon">📍</span>
+            <span class="tab-label">Attendance</span>
+          </button>
+          <button class="tab-btn" data-tab="admin-qa">
+            <span class="tab-icon">💬</span>
+            <span class="tab-label">Questions</span>
+            <span id="adminQaBadge" class="badge">0</span>
+          </button>
+          <button class="tab-btn" data-tab="admin-polls">
+            <span class="tab-icon">📊</span>
+            <span class="tab-label">Polls</span>
+          </button>
+          <button class="tab-btn" data-tab="admin-summary">
+            <span class="tab-icon">🎙️</span>
+            <span class="tab-label">Lecture Summary</span>
+          </button>
+          <button class="tab-btn" data-tab="admin-homework">
+            <span class="tab-icon">📂</span>
+            <span class="tab-label">Homework</span>
+          </button>
+          <button class="tab-btn" data-tab="admin-users">
+            <span class="tab-icon">👥</span>
+            <span class="tab-label">Users</span>
+          </button>
+        </nav>
+
+        <!-- Student 5 Feature Tabs -->
+        <nav class="feature-tabs student-only hidden">
+          <button class="student-tab-btn active" data-stutab="stu-attendance">
+            <span class="tab-icon">📍</span>
+            <span class="tab-label">Attendance</span>
+          </button>
+          <button class="student-tab-btn" data-stutab="stu-qa">
+            <span class="tab-icon">💬</span>
+            <span class="tab-label">Ask Question</span>
+            <span id="studentQaBadge" class="badge hidden">0</span>
+          </button>
+          <button class="student-tab-btn" data-stutab="stu-polls">
+            <span class="tab-icon">📊</span>
+            <span class="tab-label">Poll</span>
+          </button>
+          <button class="student-tab-btn" data-stutab="stu-summary">
+            <span class="tab-icon">📝</span>
+            <span class="tab-label">Summaries</span>
+          </button>
+          <button class="student-tab-btn" data-stutab="stu-homework">
+            <span class="tab-icon">📂</span>
+            <span class="tab-label">Homework</span>
+          </button>
+        </nav>
+      </div>
+
+      <!-- User Profile & System Actions Footer -->
+      <div class="sidebar-footer">
+        <div class="user-badge">
+          <img id="userAvatar" src="" alt="avatar" class="avatar" />
+          <div class="user-badge-info">
+            <span id="userName" class="user-badge-name"></span>
+            <span id="userRoleBadge" class="role-pill"></span>
+          </div>
+        </div>
+        <div class="sidebar-footer-actions">
+          <button id="btnLogout" class="btn btn-sm btn-outline">Sign Out</button>
+        </div>
+      </div>
     </aside>
 
-    <div class="dashboard-main-content">
-      <!-- TAB 6: USER MANAGEMENT (all users, roles, courses & full per-user activity) -->
-      <section id="admin-users" class="tab-panel">
-        <div class="card">
-          <div class="card-header">
-            <h3>👥 User Management</h3>
+    <!-- MAIN WORKSPACE AREA -->
+    <div class="app-workspace">
+      <!-- Slim Top Bar (Visible on Mobile, or on Desktop when Sidebar is collapsed) -->
+      <header id="mobileTopbar" class="topbar hidden">
+        <div class="brand">
+          <button type="button" id="btnToggleSideNav" class="hamburger-btn" aria-label="Toggle Menu"
+            title="Toggle navigation menu">
+            <span class="hamburger-icon">☰</span>
+          </button>
+          <span class="brand-logo">🎓</span>
+          <h1>LiveClass AI</h1>
+        </div>
+      </header>
+
+      <!-- ====================================================================
+           COURSES DIRECTORY SCREEN (Default Landing Screen for General Link)
+           ==================================================================== -->
+      <main id="coursesScreen" class="dashboard-main-content hidden">
+        <div class="page-header-card">
+          <div>
+            <h2>📚 Course Directory</h2>
+            <p id="coursesScreenSubtitle" class="text-muted">Select a course to enter its classroom workspace.</p>
+          </div>
+          <div class="row-actions">
+            <button type="button" id="btnCoursesScreenNewCourse" class="btn btn-primary admin-only hidden">+ New
+              Course</button>
+            <button type="button" id="btnCoursesScreenScanQr" class="btn btn-outline student-only hidden">📷 Scan Course
+              QR</button>
+          </div>
+        </div>
+
+        <div id="coursesDirectoryGrid" class="courses-directory-grid"></div>
+      </main>
+
+      <!-- ====================================================================
+           LECTURER (ADMIN) DASHBOARD — BENTO GRID WORKSPACE
+           ==================================================================== -->
+      <main id="adminDashboard" class="dashboard-main-content hidden">
+        <!-- TAB 6: USER MANAGEMENT -->
+        <section id="admin-users" class="tab-panel">
+          <div class="page-header-card">
+            <div>
+              <h2>👥 User &amp; Enrollment Management</h2>
+              <p class="text-muted">Manage user roles, course enrollments, and inspect full per-student activity.</p>
+            </div>
             <div class="row-actions">
               <input type="text" id="umSearch" placeholder="Search name or email..." style="width:220px" />
               <select id="umRoleFilter" class="select-input" style="width:140px">
@@ -201,63 +268,80 @@
               <button id="umRefresh" class="btn btn-sm btn-outline">🔄 Refresh</button>
             </div>
           </div>
+
           <div id="umError" class="alert alert-danger hidden"></div>
+
           <div class="um-layout">
-            <div id="umUserList" class="um-user-list"></div>
-            <div id="umUserDetail" class="um-user-detail">
-              <p class="text-muted">Select a user to view and manage their details.</p>
+            <div class="card um-list-card">
+              <div id="umUserList" class="um-user-list"></div>
+            </div>
+            <div id="umUserDetail" class="card um-user-detail">
+              <p class="text-muted">Select a user from the directory to view and manage their details.</p>
             </div>
           </div>
-        </div>
-      </section>
+        </section>
 
-      <!-- TAB 1: ATTENDANCE -->
-      <section id="admin-attendance" class="tab-panel active">
-        <div id="adminGpsErrorBanner" class="alert alert-danger hidden"></div>
-        <div id="fraudAlertBanner" class="alert alert-danger hidden">
-          <div class="alert-title">🚨 Too Many Students Registered!</div>
-          <div id="fraudAlertText"></div>
-        </div>
+        <!-- TAB 1: ATTENDANCE (BENTO GRID) -->
+        <section id="admin-attendance" class="tab-panel active">
+          <div id="adminGpsErrorBanner" class="alert alert-danger hidden"></div>
+          <div id="fraudAlertBanner" class="alert alert-danger hidden">
+            <div class="alert-title">🚨 Too Many Students Registered!</div>
+            <div id="fraudAlertText"></div>
+          </div>
 
-        <div class="card">
-          <div class="card-header">
+          <!-- Row 1: Page Header & Live Session Control Bar -->
+          <div class="page-header-card">
             <div>
-              <h3>📍 Session Attendance &amp; Classroom Photo Check</h3>
+              <div class="page-title-row">
+                <h2>📍 Session Attendance &amp; Classroom Photo Check</h2>
+                <span id="sessionStatusBadge" class="status-badge"></span>
+              </div>
               <span id="lecturerGpsDisplay" class="text-muted"></span>
             </div>
-            <div class="row-actions">
-              <span id="sessionStatusBadge" class="status-badge"></span>
-              <input type="text" id="newSessionTitle" placeholder="Lecture Title" style="width:180px" />
-              <input type="number" id="newSessionRadius" value="60" min="15" max="500" style="width:75px"
-                title="GPS Radius (m)" />
+            <div class="row-actions session-launch-bar">
               <button id="btnStartSession" class="btn btn-primary">▶ Start Class</button>
               <button id="btnEndSession" class="btn btn-danger hidden">⏹ End Class</button>
             </div>
           </div>
 
-          <div id="activeSessionBox" class="simple-split">
-            <!-- QR Code -->
-            <div class="qr-card-simple">
-              <img id="sessionQrImage" src="" alt="Session QR Code" />
+          <!-- Row 2: 3 Standalone KPI Metric Cards -->
+          <div class="kpi-strip">
+            <div class="kpi-box">
+              <span class="kpi-label">Registered Students</span>
+              <span id="kpiRegisteredCount" class="kpi-value">0</span>
+            </div>
+            <div class="kpi-box">
+              <span class="kpi-label">Detected in Photo</span>
+              <span id="kpiPhotoCount" class="kpi-value">—</span>
+            </div>
+            <div class="kpi-box">
+              <span class="kpi-label">Audit Verification</span>
+              <span id="kpiAuditStatus" class="kpi-value kpi-status">OK</span>
+            </div>
+          </div>
+
+          <!-- Row 3: Two Side-by-Side Bento Cards (QR Projector Card + Photo Audit Card) -->
+          <div id="activeSessionBox" class="bento-split-2col">
+            <!-- Left Bento Card: QR Code -->
+            <div class="card qr-card-simple">
+              <div class="bento-card-head">
+                <h3>📱 Classroom Check-In QR</h3>
+                <a id="sessionDirectLink" href="#" target="_blank" class="btn btn-sm btn-outline">↗ Open Link</a>
+              </div>
+              <div class="qr-frame-wrap">
+                <img id="sessionQrImage" src="" alt="Session QR Code" />
+              </div>
               <div id="activeSessionTitle" class="qr-title"></div>
               <div id="sessionQrToken" class="qr-token-pill"></div>
-              <a id="sessionDirectLink" href="#" target="_blank" class="direct-link">Open Link</a>
             </div>
 
-            <!-- Photo Counter & KPIs -->
-            <div class="photo-card-simple">
-              <div class="kpi-strip">
-                <div class="kpi-box">
-                  <span class="kpi-label">Registered</span>
-                  <span id="kpiRegisteredCount" class="kpi-value">0</span>
-                </div>
-                <div class="kpi-box">
-                  <span class="kpi-label">In Photo</span>
-                  <span id="kpiPhotoCount" class="kpi-value">—</span>
-                </div>
-                <div class="kpi-box">
-                  <span class="kpi-label">Status</span>
-                  <span id="kpiAuditStatus" class="kpi-value kpi-status">OK</span>
+            <!-- Right Bento Card: AI Classroom Photo Counter -->
+            <div class="card photo-card-simple">
+              <div class="bento-card-head">
+                <div>
+                  <h3>📷 Classroom Photo Headcount</h3>
+                  <p class="text-muted">Upload or snap a classroom photo to verify physical attendance against QR
+                    check-ins.</p>
                 </div>
               </div>
 
@@ -287,10 +371,14 @@
             </div>
           </div>
 
-          <!-- Attendance Roster & History Filter by Student -->
-          <div class="roster-section mt-16">
+          <!-- Row 4: Standalone Attendance Roster & History Card -->
+          <div class="card roster-bento-card">
             <div class="card-header">
-              <h4>📋 Attendance List &amp; History</h4>
+              <div>
+                <h3>📋 Attendance List &amp; History</h3>
+                <span class="text-muted">Click any student cell to toggle attendance status, or filter by student across
+                  all sessions.</span>
+              </div>
               <div class="row-actions">
                 <select id="historyStudentFilter" class="select-input" style="width:240px">
                   <option value="">All Students</option>
@@ -311,18 +399,15 @@
             </div>
             <button id="btnExportCsvCurrent" class="hidden"></button>
           </div>
-        </div>
-      </section>
+        </section>
 
-      <!-- TAB 2: QUESTIONS & QUESTION HISTORY -->
-      <section id="admin-qa" class="tab-panel">
-        <div class="card">
-          <div class="card-header">
+        <!-- TAB 2: QUESTIONS & QUESTION HISTORY -->
+        <section id="admin-qa" class="tab-panel">
+          <div class="page-header-card">
             <div>
-              <h3>💬 Student Questions &amp; Full Question History</h3>
-              <span class="text-muted">OS Push Notifications alert you even when you are outside the site (e.g.
-                presenting
-                slides). Replying sends an OS Push to the student who asked.</span>
+              <h2>💬 Student Questions &amp; Full Question History</h2>
+              <p class="text-muted">OS Push Notifications alert you even when you are outside the site (e.g. presenting
+                slides). Replying sends an OS Push to the student who asked.</p>
             </div>
             <div class="row-actions">
               <button id="btnEnableAlerts" class="btn btn-sm btn-outline">🔔 Enable Sound &amp; OS Push</button>
@@ -331,41 +416,53 @@
             </div>
           </div>
 
-          <!-- Question History Filters -->
-          <div class="qa-history-filters">
-            <select id="qaHistoryScopeFilter" class="select-input">
-              <option value="COURSE">Current Course History</option>
-              <option value="ALL">All My Courses History</option>
-            </select>
-            <select id="qaHistorySessionFilter" class="select-input">
-              <option value="">All Lectures &amp; Offline</option>
-              <option value="LIVE">🔴 Asked Live in Class Only</option>
-              <option value="OFFLINE">🌙 Asked Offline After Class Only</option>
-            </select>
-            <select id="qaHistoryStatusFilter" class="select-input">
-              <option value="">All Statuses</option>
-              <option value="PENDING">⏳ Pending (Unanswered)</option>
-              <option value="ANSWERED_WRITTEN">💬 Answered with Written Reply</option>
-              <option value="ANSWERED_VERBAL">✅ Answered Verbally in Class</option>
-            </select>
-            <select id="qaHistoryStudentFilter" class="select-input">
-              <option value="">All Students &amp; Anonymous</option>
-              <option value="ANONYMOUS">🕵️ Anonymous Questions Only</option>
-            </select>
-            <input type="text" id="qaHistorySearchInput" placeholder="🔍 Search questions or replies..." />
+          <div class="card qa-filters-card">
+            <!-- Question History Filters -->
+            <div class="qa-history-filters">
+              <select id="qaHistoryScopeFilter" class="select-input">
+                <option value="COURSE">Current Course History</option>
+                <option value="ALL">All My Courses History</option>
+              </select>
+              <select id="qaHistorySessionFilter" class="select-input">
+                <option value="">All Lectures &amp; Offline</option>
+                <option value="LIVE">🔴 Asked Live in Class Only</option>
+                <option value="OFFLINE">🌙 Asked Offline After Class Only</option>
+              </select>
+              <select id="qaHistoryStatusFilter" class="select-input">
+                <option value="">All Statuses</option>
+                <option value="PENDING">⏳ Pending (Unanswered)</option>
+                <option value="ANSWERED_WRITTEN">💬 Answered with Written Reply</option>
+                <option value="ANSWERED_VERBAL">✅ Answered Verbally in Class</option>
+              </select>
+              <select id="qaHistoryStudentFilter" class="select-input">
+                <option value="">All Students &amp; Anonymous</option>
+                <option value="ANONYMOUS">🕵️ Anonymous Questions Only</option>
+              </select>
+              <input type="text" id="qaHistorySearchInput" placeholder="🔍 Search questions or replies..." />
+            </div>
           </div>
 
-          <div id="adminQuestionsList" class="qa-feed"></div>
-        </div>
-      </section>
+          <div class="card">
+            <div id="adminQuestionsList" class="qa-feed"></div>
+          </div>
+        </section>
 
-      <!-- TAB 3: POLLS -->
-      <section id="admin-polls" class="tab-panel">
-        <div class="card">
-          <div class="simple-split">
-            <form id="createPollForm" class="stack-form">
-              <h3>📊 Create Multiple-Choice Poll</h3>
-              <div class="form-group mt-8">
+        <!-- TAB 3: POLLS -->
+        <section id="admin-polls" class="tab-panel">
+          <div class="page-header-card">
+            <div>
+              <h2>📊 Live Classroom Polls</h2>
+              <p class="text-muted">Launch real-time single or multiple-choice polls and project live results to the
+                class.</p>
+            </div>
+          </div>
+
+          <div class="bento-split-2col">
+            <form id="createPollForm" class="card stack-form">
+              <div class="card-header">
+                <h3>📊 Create Multiple-Choice Poll</h3>
+              </div>
+              <div class="form-group">
                 <label>Question</label>
                 <input type="text" id="pollQuestionInput" placeholder="Type your question..." required />
               </div>
@@ -384,10 +481,10 @@
                   <span>Allow students to select multiple options</span>
                 </label>
               </div>
-              <button type="submit" class="btn btn-primary">🚀 Open Poll</button>
+              <button type="submit" class="btn btn-primary btn-block mt-8">🚀 Open Poll</button>
             </form>
 
-            <div>
+            <div class="card">
               <div class="card-header">
                 <h3>Live Poll Results</h3>
                 <button id="btnClosePoll" class="btn btn-sm btn-danger hidden">⏹ Close Poll</button>
@@ -395,16 +492,24 @@
               <div id="adminPollResultsBox"></div>
             </div>
           </div>
-        </div>
-      </section>
+        </section>
 
-      <!-- TAB 4: LECTURE SUMMARY -->
-      <section id="admin-summary" class="tab-panel">
-        <div class="card">
-          <div class="simple-split">
+        <!-- TAB 4: LECTURE SUMMARY -->
+        <section id="admin-summary" class="tab-panel">
+          <div class="page-header-card">
             <div>
-              <h3>🎙️ Record or Upload Lecture</h3>
-              <div class="recorder-controls mt-12">
+              <h2>🎙️ AI Lecture Recording &amp; Summary</h2>
+              <p class="text-muted">Record audio in class or upload a recording/transcript to generate structured AI
+                summaries enriched with live student Q&amp;A.</p>
+            </div>
+          </div>
+
+          <div class="bento-split-2col">
+            <div class="card">
+              <div class="card-header">
+                <h3>🎙️ Record or Upload Lecture</h3>
+              </div>
+              <div class="recorder-controls">
                 <button id="btnToggleRecording" class="btn btn-primary">⏺ Start Recording</button>
                 <span id="recordingTimer" class="rec-indicator hidden">🔴 Recording...</span>
                 <label class="btn btn-outline file-btn">
@@ -436,27 +541,39 @@
               <div id="summarySuccessAlert" class="alert alert-success hidden mt-12"></div>
             </div>
 
-            <div>
-              <h3>📝 Lecture Summaries</h3>
-              <div id="adminSummariesList" class="summaries-list mt-12"></div>
+            <div class="card">
+              <div class="card-header">
+                <h3>📝 Lecture Summaries</h3>
+              </div>
+              <div id="adminSummariesList" class="summaries-list"></div>
             </div>
           </div>
-        </div>
-      </section>
+        </section>
 
-      <!-- TAB 5: HOMEWORK -->
-      <section id="admin-homework" class="tab-panel">
-        <div class="card">
-          <div class="simple-split">
-            <form id="createAssignmentForm" class="stack-form">
-              <h3>📂 Open New Assignment</h3>
-              <div class="form-group mt-8">
+        <!-- TAB 5: HOMEWORK -->
+        <section id="admin-homework" class="tab-panel">
+          <div class="page-header-card">
+            <div>
+              <h2>📂 Homework Assignments &amp; AI Grading</h2>
+              <p class="text-muted">Publish assignments, attach reference files or links, and run AI evaluation &amp;
+                peer comparison on submissions.</p>
+            </div>
+          </div>
+
+          <div class="bento-split-2col">
+            <form id="createAssignmentForm" class="card stack-form">
+              <div class="card-header">
+                <h3>📂 Open New Assignment</h3>
+              </div>
+              <div class="form-group">
                 <label>Title</label>
-                <input type="text" id="assignTitle" placeholder="Assignment Title (e.g. Ex 1, Essay, Case Study, Project...)" required />
+                <input type="text" id="assignTitle"
+                  placeholder="Assignment Title (e.g. Ex 1, Essay, Case Study, Project...)" required />
               </div>
               <div class="form-group">
                 <label>Questions / Instructions Summary</label>
-                <textarea id="assignDesc" rows="3" placeholder="Write questions, rubric, or assignment instructions (visible to students & used by AI for grading)..."></textarea>
+                <textarea id="assignDesc" rows="3"
+                  placeholder="Write questions, rubric, or assignment instructions (visible to students & used by AI for grading)..."></textarea>
               </div>
               <div class="form-group">
                 <label>📄 Instruction File (Questions / Project Guidelines — Visible to Students &amp; AI)</label>
@@ -479,131 +596,122 @@
                 <label>📅 Submission Due Date / Deadline (Optional — leave empty for no deadline)</label>
                 <input type="datetime-local" id="assignDue" />
               </div>
-              <button type="submit" class="btn btn-primary">Create Assignment</button>
+              <button type="submit" class="btn btn-primary btn-block mt-8">Create Assignment</button>
             </form>
 
-            <div>
+            <div class="card">
               <div class="card-header">
                 <h3>Assignments &amp; Student Submissions</h3>
-                <select id="adminAssignmentSelect" class="select-input" style="width:240px"></select>
+                <div class="row-actions">
+                  <select id="adminAssignmentSelect" class="select-input" style="width:240px"></select>
+                  <button type="button" id="btnExportAssignmentGradesCsv" class="btn btn-sm btn-outline">📥 Export
+                    Grades CSV</button>
+                </div>
               </div>
               <div id="adminSelectedAssignmentInfo" class="mt-8"></div>
               <div id="adminSubmissionsList" class="submissions-list mt-8"></div>
             </div>
           </div>
-        </div>
-      </section>
-    </div>
-  </main>
+        </section>
+      </main>
 
-  <!-- ========================================================================
-       STUDENT VIEW — SIDEBAR NAVIGATION + MAIN CONTENT
-       ======================================================================== -->
-  <main id="studentDashboard" class="dashboard-container dashboard-with-sidebar hidden">
-    <aside class="sidebar-panel" aria-label="Student Navigation">
-      <div class="sidebar-header">
-        <span class="sidebar-title">🎓 Student Menu</span>
-        <button type="button" class="sidebar-close-btn" data-close-sidenav aria-label="Close Menu">✕</button>
-      </div>
-      <!-- 5 Feature Tabs for Student -->
-      <nav class="feature-tabs">
-        <button class="student-tab-btn active" data-stutab="stu-attendance">
-          <span class="tab-icon">📍</span>
-          <span class="tab-label">1. Attendance</span>
-        </button>
-        <button class="student-tab-btn" data-stutab="stu-qa">
-          <span class="tab-icon">💬</span>
-          <span class="tab-label">2. Ask Question</span>
-          <span id="studentQaBadge" class="badge hidden">0</span>
-        </button>
-        <button class="student-tab-btn" data-stutab="stu-polls">
-          <span class="tab-icon">📊</span>
-          <span class="tab-label">3. Poll</span>
-        </button>
-        <button class="student-tab-btn" data-stutab="stu-summary">
-          <span class="tab-icon">📝</span>
-          <span class="tab-label">4. Summaries</span>
-        </button>
-        <button class="student-tab-btn" data-stutab="stu-homework">
-          <span class="tab-icon">📂</span>
-          <span class="tab-label">5. Homework</span>
-        </button>
-      </nav>
-    </aside>
-
-    <div class="dashboard-main-content">
-      <!-- Simple Course Selector Chips -->
-      <div class="student-courses-bar">
-        <div id="studentCoursesGrid" class="student-courses-grid"></div>
-        <button id="btnSimulateFirstQrScan" class="btn btn-sm btn-outline">📷 Scan Course QR</button>
-      </div>
-
-      <!-- STUDENT TAB 1: ATTENDANCE -->
-      <section id="stu-attendance" class="stu-tab-panel active">
-        <div class="card">
-          <div class="card-header">
-            <h3>📍 Mark Attendance</h3>
-            <span id="studentSessionBadge" class="status-badge"></span>
+      <!-- ====================================================================
+           STUDENT VIEW — BENTO GRID WORKSPACE
+           ==================================================================== -->
+      <main id="studentDashboard" class="dashboard-main-content hidden">
+        <!-- Simple Course Selector Chips -->
+        <div class="page-header-card student-courses-bar">
+          <div>
+            <span class="sidebar-section-label">My Courses</span>
+            <div id="studentCoursesGrid" class="student-courses-grid mt-8"></div>
           </div>
-          <p id="studentSessionInfo" class="card-desc"></p>
-          <button id="btnStudentCheckIn" class="btn btn-primary btn-lg btn-block">
-            ✅ Confirm My Attendance (QR + Real GPS)
-          </button>
-          <div id="studentCheckInResult" class="alert hidden mt-12"></div>
+          <button id="btnSimulateFirstQrScan" class="btn btn-sm btn-outline">📷 Scan Course QR</button>
         </div>
-      </section>
 
-      <!-- STUDENT TAB 2: QUESTIONS -->
-      <section id="stu-qa" class="stu-tab-panel">
-        <div class="card">
-          <div class="card-header">
+        <!-- STUDENT TAB 1: ATTENDANCE -->
+        <section id="stu-attendance" class="stu-tab-panel active">
+          <div class="card">
+            <div class="card-header">
+              <h3>📍 Mark Attendance</h3>
+              <span id="studentSessionBadge" class="status-badge"></span>
+            </div>
+            <p id="studentSessionInfo" class="card-desc"></p>
+            <button id="btnStudentCheckIn" class="btn btn-primary btn-lg btn-block mt-12">
+              ✅ Confirm My Attendance (QR + Real GPS)
+            </button>
+            <div id="studentCheckInResult" class="alert hidden mt-12"></div>
+          </div>
+        </section>
+
+        <!-- STUDENT TAB 2: QUESTIONS -->
+        <section id="stu-qa" class="stu-tab-panel">
+          <div class="bento-split-2col">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3>✋ Ask the Lecturer a Question</h3>
+                  <span class="text-muted">You will receive an OS Push Notification as soon as your question receives a
+                    reply!</span>
+                </div>
+                <button type="button" id="btnStudentEnablePush" class="btn btn-sm btn-outline">🔔 Enable OS Push
+                  Alerts</button>
+              </div>
+              <form id="studentAskForm" class="stack-form">
+                <textarea id="studentQuestionInput" rows="3" placeholder="Write your question here..."
+                  required></textarea>
+                <div class="form-split mt-12">
+                  <label class="checkbox-label">
+                    <input type="checkbox" id="studentAnonCheckbox" checked />
+                    <span>Ask Anonymously</span>
+                  </label>
+                  <button type="submit" class="btn btn-primary">Send Question</button>
+                </div>
+              </form>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h3>💬 Course Q&amp;A Feed</h3>
+              </div>
+              <div id="studentQuestionsFeed" class="qa-feed"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- STUDENT TAB 3: POLL -->
+        <section id="stu-polls" class="stu-tab-panel">
+          <div class="card" id="studentPollCard">
+            <div class="card-header">
+              <h3>📊 Live Poll</h3>
+            </div>
+            <div id="studentPollBody"></div>
+          </div>
+        </section>
+
+        <!-- STUDENT TAB 4: SUMMARIES -->
+        <section id="stu-summary" class="stu-tab-panel">
+          <div class="card">
+            <div class="card-header">
+              <h3>📝 Lecture Summaries</h3>
+            </div>
+            <div id="studentSummariesList" class="summaries-list"></div>
+          </div>
+        </section>
+
+        <!-- STUDENT TAB 5: HOMEWORK -->
+        <section id="stu-homework" class="stu-tab-panel">
+          <div class="page-header-card">
             <div>
-              <h3>✋ Ask the Lecturer a Question</h3>
-              <span class="text-muted">You will receive an OS Push Notification as soon as your question receives a
-                reply!</span>
+              <h2>📂 Submit Homework &amp; Get LLM Comparison</h2>
+              <p class="text-muted">Upload your assignment and run AI grading and anonymous comparison against
+                classmates.</p>
             </div>
-            <button type="button" id="btnStudentEnablePush" class="btn btn-sm btn-outline">🔔 Enable OS Push
-              Alerts</button>
           </div>
-          <form id="studentAskForm" class="stack-form mt-12">
-            <textarea id="studentQuestionInput" rows="3" placeholder="Write your question here..." required></textarea>
-            <div class="form-split">
-              <label class="checkbox-label">
-                <input type="checkbox" id="studentAnonCheckbox" checked />
-                <span>Ask Anonymously</span>
-              </label>
-              <button type="submit" class="btn btn-primary">Send Question</button>
-            </div>
-          </form>
-          <div id="studentQuestionsFeed" class="qa-feed mt-16"></div>
-        </div>
-      </section>
-
-      <!-- STUDENT TAB 3: POLL -->
-      <section id="stu-polls" class="stu-tab-panel">
-        <div class="card" id="studentPollCard">
-          <h3>📊 Live Poll</h3>
-          <div id="studentPollBody" class="mt-12"></div>
-        </div>
-      </section>
-
-      <!-- STUDENT TAB 4: SUMMARIES -->
-      <section id="stu-summary" class="stu-tab-panel">
-        <div class="card">
-          <h3>📝 Lecture Summaries</h3>
-          <div id="studentSummariesList" class="summaries-list mt-12"></div>
-        </div>
-      </section>
-
-      <!-- STUDENT TAB 5: HOMEWORK -->
-      <section id="stu-homework" class="stu-tab-panel">
-        <div class="card">
-          <h3>📂 Submit Homework &amp; Get LLM Comparison</h3>
-          <div id="studentAssignmentsList" class="mt-12"></div>
-        </div>
-      </section>
+          <div id="studentAssignmentsList"></div>
+        </section>
+      </main>
     </div>
-  </main>
+  </div>
 
   <!-- Modal for Creating a New Course -->
   <div id="newCourseModal" class="projector-modal hidden">

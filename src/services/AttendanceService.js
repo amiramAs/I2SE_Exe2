@@ -70,7 +70,7 @@ class AttendanceService {
       .get(courseId, studentId);
   }
 
-  startSession(courseId, title, lecturerLat = 32.1045, lecturerLng = 35.2075, maxDistanceMeters = 60) {
+  startSession(courseId, title, lecturerLat = 32.1045, lecturerLng = 35.2075, maxDistanceMeters = 50) {
     // Deactivate prior active sessions for this course
     this.db.prepare('UPDATE sessions SET is_active = 0 WHERE course_id = ?').run(courseId);
 

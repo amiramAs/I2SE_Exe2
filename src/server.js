@@ -174,16 +174,6 @@ function createApp(dbPath) {
     }
   });
 
-  app.post('/api/admin/reset', (req, res) => {
-    try {
-      dbManager.resetAllDataForCleanDemo();
-      io.emit('system:reset');
-      res.json({ ok: true });
-    } catch (err) {
-      res.status(400).json({ error: err.message });
-    }
-  });
-
   // ============================================================================
   // 2. MULTI-COURSE MANAGEMENT & SESSIONS
   // ============================================================================
@@ -232,7 +222,7 @@ function createApp(dbPath) {
         title,
         lat,
         lng,
-        Number(maxDistanceMeters || 60)
+        Number(maxDistanceMeters || 50)
       );
 
       const checkinUrl = `${getBaseUrl(req)}/?qr=${encodeURIComponent(session.qr_token)}&courseId=${session.course_id}`;
@@ -669,6 +659,18 @@ function createApp(dbPath) {
       res.json({ submissions });
     } catch (err) {
       res.status(400).json({ error: err.message });
+    }
+  });
+
+  app.get('/api/assignments/:id/grades-export.csv', (req, res) => {
+    try {
+      const assignmentId = Number(req.params.id);
+      const csv = homeworkService.exportAssignmentGradesCSV(assignmentId);
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="assignment_${assignmentId}_grades.csv"`);
+      res.send(csv);
+    } catch (err) {
+      res.status(400).send(err.message);
     }
   });
 

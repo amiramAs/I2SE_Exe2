@@ -346,6 +346,55 @@ class HomeworkService {
       `)
       .all(assignmentId);
   }
+
+  /**
+   * Exports a CSV grades table for a specific assignment containing all students who submitted it.
+   */
+  exportAssignmentGradesCSV(assignmentId) {
+    const assignment = this.getAssignmentById(Number(assignmentId));
+    if (!assignment) {
+      throw new Error('Assignment not found.');
+    }
+
+    const submissions = this.getAssignmentSubmissions(Number(assignmentId));
+    const escapeCsv = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+
+    const headers = [
+      'Assignment Title',
+      'Student Name',
+      'Student Email',
+      'Score',
+      'Grading Status',
+      'Submitted At',
+      'Submitted Link',
+      'Uploaded File',
+      'AI Evaluation Summary'
+    ];
+
+    const rows = [headers.map(escapeCsv).join(',')];
+
+    for (const s of submissions) {
+      const hasScore = s.score !== null && s.score !== undefined && s.score !== '';
+      const cleanReview = s.llm_review ? String(s.llm_review).replace(/\r?\n+/g, ' ').trim() : '';
+      rows.push(
+        [
+          assignment.title,
+          s.student_name || '',
+          s.student_email || '',
+          hasScore ? s.score : 'Not Graded',
+          hasScore ? 'Graded' : 'Pending Evaluation',
+          s.submitted_at || '',
+          s.repo_url || '',
+          s.file_name || '',
+          cleanReview
+        ]
+          .map(escapeCsv)
+          .join(',')
+      );
+    }
+
+    return '\uFEFF' + rows.join('\r\n');
+  }
 }
 
 module.exports = HomeworkService;
