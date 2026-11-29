@@ -304,13 +304,28 @@ async function onSignedIn(user, token) {
   // Auto-request OS Push Notification permission so lecturer and students receive OS pushes out of the box
   ensureNotificationPermission(true);
 
-  // If student scanned a QR link before logging in, auto-enroll & check-in immediately!
-  if (state.pendingQrToken && state.user.role === 'STUDENT') {
-    await performStudentCheckIn(state.pendingQrToken);
-    state.pendingQrToken = null;
-  }
-
   await refreshDashboard();
+
+  // If student scanned a QR link, show a prominent prompt button rather than firing geolocation without a direct tap
+  // (iOS Safari/Chrome blocks geolocation popups that are not triggered inside a direct synchronous user tap!)
+  if (state.pendingQrToken && state.user.role === 'STUDENT') {
+    const resBox = document.getElementById('studentCheckInResult');
+    if (resBox) {
+      resBox.classList.remove('hidden');
+      resBox.className = 'alert alert-info mt-12';
+      resBox.innerHTML = `
+        <div dir="rtl" style="text-align:right">
+          📷 <strong>קוד ה-QR של השיעור נקלט בהצלחה!</strong><br/>
+          לחץ על הכפתור למטה כדי להקפיץ את אישור ה-GPS בדפדפן ולאמת נוכחות:
+          <div style="margin-top:10px">
+            <button type="button" class="btn btn-primary btn-block" onclick="window.retryGpsPopupAndCheckIn()">
+              📍 אשר מיקום GPS ואמת נוכחות כעת
+            </button>
+          </div>
+        </div>
+      `;
+    }
+  }
 }
 
 // Email + password sign-in / registration (no Gmail required)
@@ -790,6 +805,38 @@ window.toggleManualStatus = async function (sessionId, studentId, newStatus) {
   await loadAdminCourseData();
 };
 
+function isIosDevice() {
+  return /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+
+function buildGpsBlockedHelpHtml(errMessage, isAdmin = false) {
+  const retryFn = isAdmin ? 'window.retryAdminGpsAndStartSession()' : 'window.retryGpsPopupAndCheckIn()';
+  const iosNote = isIosDevice()
+    ? `
+      <div style="margin-top:8px;font-size:0.85rem;background:rgba(255,255,255,0.65);padding:8px 10px;border-radius:8px;border:1px solid rgba(220,38,38,0.25)">
+        📱 <strong>משתמש אייפון (iPhone)? אם החלונית לא קופצת בלחיצה:</strong>
+        <ol style="margin:4px 18px 0 0;padding:0;line-height:1.45">
+          <li>ב-Safari לחץ על <strong>aA</strong> (או סמל המיקום בשורת הכתובת) &larr; <strong>הגדרות אתר (Website Settings)</strong> &larr; <strong>מיקום (Location)</strong> &larr; <strong>אפשר (Allow)</strong>.</li>
+          <li>או ב<strong>הגדרות האייפון (Settings)</strong> &larr; <strong>פרטיות ואבטחה (Privacy &amp; Security)</strong> &larr; <strong>שירותי מיקום (Location Services)</strong> &larr; ודא שהמיקום דלוק ושדפדפן <strong>Safari / Chrome</strong> מוגדר על <strong>"בעת השימוש" (While Using)</strong>.</li>
+        </ol>
+      </div>
+    `
+    : '';
+
+  return `
+    <div dir="rtl" style="text-align:right">
+      🚨 <strong>אימות ה-GPS נכשל:</strong> ${errMessage}
+      <div style="margin-top:10px">
+        <button type="button" class="btn btn-primary btn-block" onclick="${retryFn}">
+          🔄 בקש שוב הרשאת מיקום (הקפץ פופ-אפ GPS)
+        </button>
+      </div>
+      ${iosNote}
+    </div>
+  `;
+}
+
 function getDeviceGpsPosition(timeoutMs = 10000) {
   return new Promise((resolve, reject) => {
     if (!('geolocation' in navigator)) {
@@ -798,43 +845,59 @@ function getDeviceGpsPosition(timeoutMs = 10000) {
       );
     }
 
+    const onSuccess = (pos) => {
+      resolve({
+        lat: pos.coords.latitude,
+        lng: pos.coords.longitude,
+        accuracy: pos.coords.accuracy
+      });
+    };
+
+    const handleFinalError = (err) => {
+      if (!window.isSecureContext && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
+        return reject(
+          new Error(
+            'הגישה ל-GPS נחסמה על ידי הדפדפן כי החיבור אינו מאובטח (HTTP). יש לגשת דרך localhost או HTTPS, או לאפשר מיקום בהגדרות הדפדפן.'
+          )
+        );
+      }
+      if (err.code === 1) {
+        // PERMISSION_DENIED
+        return reject(
+          new Error(
+            'אין הרשאת גישה למיקום ה-GPS בדפדפן. לחץ על הכפתור למטה כדי להקפיץ שוב את חלונית האישור (Allow Location) או אשר גישה בהגדרות הדפדפן.'
+          )
+        );
+      }
+      if (err.code === 2) {
+        // POSITION_UNAVAILABLE
+        return reject(
+          new Error('לא ניתן לקרוא מיקום GPS מהמכשיר כעת. ודא ששירותי המיקום (Location Services) במכשירך מופעלים.')
+        );
+      }
+      if (err.code === 3) {
+        // TIMEOUT
+        return reject(
+          new Error('תם הזמן לקבלת אות GPS מהמכשיר (Timeout). אנא ודא קליטת מיקום ונסה שוב.')
+        );
+      }
+      return reject(new Error(`שגיאה בקבלת מיקום GPS: ${err.message || 'שגיאה לא ידועה'}`));
+    };
+
+    // First attempt: high accuracy GPS. On iOS indoors, if high-accuracy fails with POSITION_UNAVAILABLE or TIMEOUT,
+    // automatically retry with standard Wi-Fi/cellular geolocation (enableHighAccuracy: false).
     navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        resolve({
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude,
-          accuracy: pos.coords.accuracy
-        });
-      },
+      onSuccess,
       (err) => {
-        if (!window.isSecureContext && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
-          return reject(
-            new Error(
-              'הגישה ל-GPS נחסמה על ידי הדפדפן כי החיבור אינו מאובטח (HTTP). יש לגשת דרך localhost או HTTPS, או לאפשר מיקום בהגדרות הדפדפן.'
-            )
-          );
+        if (err.code === 2 || err.code === 3) {
+          navigator.geolocation.getCurrentPosition(onSuccess, handleFinalError, {
+            enableHighAccuracy: false,
+            timeout: timeoutMs,
+            maximumAge: 30000
+          });
+          return;
         }
-        if (err.code === 1) {
-          // PERMISSION_DENIED
-          return reject(
-            new Error(
-              'הגישה למיקום ה-GPS נחסמה! יש לאשר הרשאת מיקום (Allow Location) בסמל המנעול בשורת הכתובת של הדפדפן ולנסות שוב.'
-            )
-          );
-        }
-        if (err.code === 2) {
-          // POSITION_UNAVAILABLE
-          return reject(
-            new Error('לא ניתן לקרוא מיקום GPS מהמכשיר כעת. ודא ששירותי המיקום (Location Services) במכשירך מופעלים.')
-          );
-        }
-        if (err.code === 3) {
-          // TIMEOUT
-          return reject(
-            new Error('תם הזמן לקבלת אות GPS מהמכשיר (Timeout). אנא ודא קליטת מיקום ונסה שוב.')
-          );
-        }
-        return reject(new Error(`שגיאה בקבלת מיקום GPS: ${err.message || 'שגיאה לא ידועה'}`));
+        handleFinalError(err);
       },
       {
         enableHighAccuracy: true,
@@ -845,11 +908,15 @@ function getDeviceGpsPosition(timeoutMs = 10000) {
   });
 }
 
-document.getElementById('btnStartSession').addEventListener('click', async () => {
+async function startLiveSessionWithGps() {
   if (!state.activeCourseId) {
     document.getElementById('newCourseModal').classList.remove('hidden');
     return alert('Create your first course to start a live class session!');
   }
+
+  // Call getDeviceGpsPosition FIRST and synchronously inside the click gesture so iOS Safari/Chrome always shows the popup!
+  const gpsPromise = getDeviceGpsPosition(10000);
+
   const title =
     document.getElementById('newSessionTitle').value.trim() ||
     `Live Lecture (${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`;
@@ -865,12 +932,12 @@ document.getElementById('btnStartSession').addEventListener('click', async () =>
 
   let lecturerGps;
   try {
-    lecturerGps = await getDeviceGpsPosition(10000);
+    lecturerGps = await gpsPromise;
   } catch (gpsErr) {
     startBtn.disabled = false;
     startBtn.textContent = prevBtnText;
     if (gpsErrorBox) {
-      gpsErrorBox.innerHTML = `🚨 <strong>חסימת GPS בפתיחת שיעור:</strong> ${gpsErr.message}`;
+      gpsErrorBox.innerHTML = buildGpsBlockedHelpHtml(gpsErr.message, true);
       gpsErrorBox.classList.remove('hidden');
     } else {
       alert(`🚨 חסימת GPS: ${gpsErr.message}`);
@@ -903,6 +970,14 @@ document.getElementById('btnStartSession').addEventListener('click', async () =>
     startBtn.disabled = false;
     startBtn.textContent = prevBtnText;
   }
+}
+
+window.retryAdminGpsAndStartSession = function () {
+  startLiveSessionWithGps();
+};
+
+document.getElementById('btnStartSession').addEventListener('click', () => {
+  startLiveSessionWithGps();
 });
 
 document.getElementById('btnEndSession').addEventListener('click', async () => {
@@ -2744,11 +2819,16 @@ function renderStudentSessionCheckIn(session) {
 }
 
 async function performStudentCheckIn(qrTokenOverride = null) {
+  // Trigger navigator.geolocation synchronously on the very first line of the click handler
+  // so mobile Safari/Chrome treats it as an immediate user gesture and shows the OS permission popup!
+  const gpsPromise = getDeviceGpsPosition(10000);
+  const effectiveQrToken = qrTokenOverride || state.pendingQrToken || null;
+
   const resBox = document.getElementById('studentCheckInResult');
   const btn = document.getElementById('btnStudentCheckIn');
   resBox.classList.remove('hidden');
   resBox.className = 'alert alert-info mt-12';
-  resBox.innerHTML = '📡 <strong>מאתר מיקום GPS אמיתי מהמכשיר...</strong> אנא אשר גישה למיקום בדפדפן אם תתבקש.';
+  resBox.innerHTML = '<div dir="rtl" style="text-align:right">📡 <strong>מאתר מיקום GPS אמיתי מהמכשיר...</strong> אנא לחץ <strong>"Allow / אפשר"</strong> בחלונית המיקום של הדפדפן.</div>';
 
   const prevBtnText = btn ? btn.textContent : '';
   if (btn) {
@@ -2758,14 +2838,14 @@ async function performStudentCheckIn(qrTokenOverride = null) {
 
   let studentGps;
   try {
-    studentGps = await getDeviceGpsPosition(10000);
+    studentGps = await gpsPromise;
   } catch (gpsErr) {
     if (btn) {
       btn.disabled = !state.activeSession || !state.activeSession.is_active;
       btn.textContent = prevBtnText;
     }
     resBox.className = 'alert alert-danger mt-12';
-    resBox.innerHTML = `🚨 <strong>אימות ה-GPS נכשל:</strong> ${gpsErr.message}`;
+    resBox.innerHTML = buildGpsBlockedHelpHtml(gpsErr.message, false);
     return;
   }
 
@@ -2774,7 +2854,7 @@ async function performStudentCheckIn(qrTokenOverride = null) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        qrToken: qrTokenOverride,
+        qrToken: effectiveQrToken,
         courseId: state.activeCourseId,
         sessionId: state.activeSession?.id,
         studentId: state.user.id,
@@ -2790,14 +2870,15 @@ async function performStudentCheckIn(qrTokenOverride = null) {
       return;
     }
 
+    state.pendingQrToken = null;
     const c = data.checkIn;
     const coordsText = `(${studentGps.lat.toFixed(5)}, ${studentGps.lng.toFixed(5)})`;
     if (c.verified) {
       resBox.className = 'alert alert-success mt-12';
-      resBox.innerHTML = `✅ <strong>הנוכחות אומתה בהצלחה (QR + GPS)!</strong> מרחק ה-GPS שנמדד מהמרצה הוא <strong>${c.distance_meters}m</strong> (בתוך טווח הכיתה המותר: ${c.max_distance_meters}m) • נ.צ: ${coordsText}.`;
+      resBox.innerHTML = `<div dir="rtl" style="text-align:right">✅ <strong>הנוכחות אומתה בהצלחה (QR + GPS)!</strong> מרחק ה-GPS שנמדד מהמרצה הוא <strong>${c.distance_meters}m</strong> (בתוך טווח הכיתה המותר: ${c.max_distance_meters}m) • נ.צ: ${coordsText}.</div>`;
     } else {
       resBox.className = 'alert alert-danger mt-12';
-      resBox.innerHTML = `🚨 <strong>אימות קרבת GPS נכשל (${c.status})!</strong> המרחק שלך מהמרצה הוא <strong>${c.distance_meters}m</strong> (טווח מקסימלי מותר: ${c.max_distance_meters}m) • נ.צ: ${coordsText}.`;
+      resBox.innerHTML = `<div dir="rtl" style="text-align:right">🚨 <strong>אימות קרבת GPS נכשל (${c.status})!</strong> המרחק שלך מהמרצה הוא <strong>${c.distance_meters}m</strong> (טווח מקסימלי מותר: ${c.max_distance_meters}m) • נ.צ: ${coordsText}.</div>`;
     }
   } finally {
     if (btn) {
@@ -2806,6 +2887,10 @@ async function performStudentCheckIn(qrTokenOverride = null) {
     }
   }
 }
+
+window.retryGpsPopupAndCheckIn = function () {
+  performStudentCheckIn(state.pendingQrToken || null);
+};
 
 document.getElementById('btnStudentCheckIn').addEventListener('click', () => performStudentCheckIn());
 
