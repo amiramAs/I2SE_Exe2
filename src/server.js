@@ -629,13 +629,31 @@ function createApp(dbPath) {
 
   app.post('/api/assignments', (req, res) => {
     try {
-      const { courseId, title, description, submissionType, dueDate } = req.body;
+      const {
+        courseId,
+        title,
+        description,
+        submissionType,
+        dueDate,
+        referenceUrl,
+        referenceFileName,
+        referenceFileContent,
+        referenceFileDataUrl,
+        referenceFileMime
+      } = req.body;
       const assignment = homeworkService.createAssignment(
         Number(courseId),
         title,
         description,
         submissionType,
-        dueDate
+        dueDate,
+        {
+          referenceUrl,
+          referenceFileName,
+          referenceFileContent,
+          referenceFileDataUrl,
+          referenceFileMime
+        }
       );
       io.emit('assignment:created', assignment);
       res.json({ assignment });
@@ -660,8 +678,11 @@ function createApp(dbPath) {
         assignmentId: Number(req.body.assignmentId),
         studentId: Number(req.body.studentId),
         repoUrl: req.body.repoUrl,
+        linkUrl: req.body.linkUrl,
         content: req.body.content,
-        fileName: req.body.fileName
+        fileName: req.body.fileName,
+        fileDataUrl: req.body.fileDataUrl,
+        fileMime: req.body.fileMime
       });
       io.emit('submission:updated', submission);
       res.json({ submission });

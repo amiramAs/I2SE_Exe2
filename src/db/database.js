@@ -148,8 +148,13 @@ class DatabaseManager {
         course_id INTEGER NOT NULL,
         title TEXT NOT NULL,
         description TEXT NOT NULL,
-        submission_type TEXT NOT NULL DEFAULT 'BOTH' CHECK (submission_type IN ('GITHUB_ONLY', 'FILE_OR_TEXT', 'BOTH')),
+        submission_type TEXT NOT NULL DEFAULT 'BOTH' CHECK (submission_type IN ('GITHUB_ONLY', 'FILE_OR_TEXT', 'BOTH', 'LINK_ONLY', 'FILE_OR_LINK')),
         due_date TEXT,
+        reference_url TEXT,
+        reference_file_name TEXT,
+        reference_file_content TEXT,
+        reference_file_data_url TEXT,
+        reference_file_mime TEXT,
         created_at TEXT DEFAULT (datetime('now')),
         FOREIGN KEY (course_id) REFERENCES courses(id) ON DELETE CASCADE
       );
@@ -161,6 +166,8 @@ class DatabaseManager {
         repo_url TEXT,
         file_name TEXT,
         content TEXT,
+        file_data_url TEXT,
+        file_mime TEXT,
         llm_review TEXT,
         llm_comparison TEXT,
         score INTEGER,
@@ -190,6 +197,31 @@ class DatabaseManager {
     const pollVoteCols = this.db.prepare('PRAGMA table_info(poll_votes)').all().map((c) => c.name);
     if (!pollVoteCols.includes('option_indices_json')) {
       this.db.exec('ALTER TABLE poll_votes ADD COLUMN option_indices_json TEXT');
+    }
+
+    const assignCols = this.db.prepare('PRAGMA table_info(assignments)').all().map((c) => c.name);
+    if (!assignCols.includes('reference_url')) {
+      this.db.exec('ALTER TABLE assignments ADD COLUMN reference_url TEXT');
+    }
+    if (!assignCols.includes('reference_file_name')) {
+      this.db.exec('ALTER TABLE assignments ADD COLUMN reference_file_name TEXT');
+    }
+    if (!assignCols.includes('reference_file_content')) {
+      this.db.exec('ALTER TABLE assignments ADD COLUMN reference_file_content TEXT');
+    }
+    if (!assignCols.includes('reference_file_data_url')) {
+      this.db.exec('ALTER TABLE assignments ADD COLUMN reference_file_data_url TEXT');
+    }
+    if (!assignCols.includes('reference_file_mime')) {
+      this.db.exec('ALTER TABLE assignments ADD COLUMN reference_file_mime TEXT');
+    }
+
+    const subCols = this.db.prepare('PRAGMA table_info(submissions)').all().map((c) => c.name);
+    if (!subCols.includes('file_data_url')) {
+      this.db.exec('ALTER TABLE submissions ADD COLUMN file_data_url TEXT');
+    }
+    if (!subCols.includes('file_mime')) {
+      this.db.exec('ALTER TABLE submissions ADD COLUMN file_mime TEXT');
     }
   }
 

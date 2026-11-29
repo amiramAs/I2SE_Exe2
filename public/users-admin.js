@@ -260,8 +260,8 @@ function renderUmUserDetail() {
                     <td>${umEsc(s.assignment_title)}</td>
                     <td>${
                       s.repo_url
-                        ? `<a href="${umEsc(s.repo_url)}" target="_blank" rel="noopener">GitHub repo</a>`
-                        : umEsc(s.file_name || 'Text / code')
+                        ? `<a href="${umEsc(s.repo_url)}" target="_blank" rel="noopener">Link</a>${s.file_name ? ` · ${umEsc(s.file_name)}` : ''}`
+                        : umEsc(s.file_name || 'Written response')
                     }</td>
                     <td>${s.score != null ? umEsc(s.score) : '—'}</td>
                     <td>${s.has_review ? '✅' : '—'}</td>

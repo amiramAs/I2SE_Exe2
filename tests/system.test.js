@@ -301,46 +301,72 @@ describe('LiveClass AI — End-to-End Software Components & OOP Classes Verifica
     assert.equal(studentVisibleAfter.length, 1);
   });
 
-  test('TC-HW-01..02 & TC-LLM-03: HomeworkService enforces submission_type and runs on-demand LLM review & peer comparison', async () => {
+  test('TC-HW-01..02 & TC-LLM-03: HomeworkService stores lecturer instruction file/link, supports optional due_date enforcement, and grades based on assignment guidelines across any discipline', async () => {
     const assignment = homeworkService.createAssignment(
       course.id,
-      'Ex2: Teaching Tool',
-      'Submit GitHub repo and/or architecture summary.',
+      'Assignment 1: Constitutional Law & Economic Impact Analysis',
+      'Answer all questions in the attached instruction sheet regarding judicial review and fiscal policy.',
       'GITHUB_ONLY',
-      '2026-11-25'
+      null, // Optional due_date omitted (no deadline)
+      {
+        referenceUrl: 'https://docs.google.com/document/d/example-instructions',
+        referenceFileName: 'Assignment1_Questions.txt',
+        referenceFileContent: 'Q1: Explain judicial review. Q2: Analyze fiscal policy and inflation.'
+      }
     );
+    assert.equal(assignment.due_date, null);
+    assert.equal(assignment.reference_url, 'https://docs.google.com/document/d/example-instructions');
+    assert.equal(assignment.reference_file_name, 'Assignment1_Questions.txt');
+    assert.ok(assignment.reference_file_content.includes('judicial review'));
 
-    // Attempting to submit without GitHub URL on a GITHUB_ONLY assignment should throw
+    // Assignment with a past due date should reject late submissions
+    const expiredAssignment = homeworkService.createAssignment(
+      course.id,
+      'Expired Quiz',
+      'Past deadline test',
+      'BOTH',
+      '2020-01-01T12:00'
+    );
+    assert.throws(() => {
+      homeworkService.submitHomework({
+        assignmentId: expiredAssignment.id,
+        studentId: student1.id,
+        content: 'Late answer'
+      });
+    }, /Submission deadline has passed/);
+
+    // Attempting to submit without a link/URL on a Link-Only (GITHUB_ONLY) assignment should throw
     assert.throws(() => {
       homeworkService.submitHomework({
         assignmentId: assignment.id,
         studentId: student1.id,
         repoUrl: '',
-        content: 'Only text without repo link'
+        content: 'Only text without link'
       });
-    }, /requires a GitHub Repository URL/);
+    }, /requires a Link \/ URL/);
 
-    // Student 1 submits valid GitHub repo
+    // Student 1 submits a link (not necessarily GitHub) + file/text addressing the lecturer's guideline questions
     const sub1 = homeworkService.submitHomework({
       assignmentId: assignment.id,
       studentId: student1.id,
-      repoUrl: 'https://github.com/student1/I2SE_Exe2',
-      content: 'Implemented OOP Service Classes, UML Sequence diagrams, and SQLite persistence.'
+      linkUrl: 'https://docs.google.com/document/d/student1-solution',
+      fileName: 'Student1_Answers.pdf',
+      content: 'Q1: Judicial review allows courts to examine actions. Q2: Fiscal policy directly impacts inflation and economic growth.'
     });
 
     // Student 2 also submits so Student 1 has a peer cohort to compare against!
     homeworkService.submitHomework({
       assignmentId: assignment.id,
       studentId: student2.id,
-      repoUrl: 'https://github.com/student2/I2SE_Exe2_Basic',
-      content: 'Basic express app.'
+      repoUrl: 'https://drive.google.com/file/d/student2-solution',
+      content: 'Brief summary of Q1 only.'
     });
 
     // Student 1 clicks "Get LLM Review & Peer Comparison" on demand
     const analyzed = await homeworkService.generateOnDemandReview(sub1.id);
-    assert.ok(analyzed.llm_review.includes('Deep Architectural'));
+    assert.ok(analyzed.llm_review.includes('Assignment1_Questions.txt'));
     assert.ok(analyzed.llm_comparison.includes('1 Peer Submission'));
-    assert.ok(analyzed.score >= 75);
+    assert.ok(analyzed.score >= 70);
   });
 
   test('TC-UM-01..03: UserManagementService lists users, retrieves full student activity profile, manages course enrollments, and enforces role change safeguards', () => {

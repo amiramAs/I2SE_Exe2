@@ -2626,14 +2626,148 @@ window.publishSummary = async function (summaryId) {
 };
 
 // --- 4.7 Feature 5: Configurable Homework Assignments & Submissions Inspector ---
+state.pendingAssignRefFile = null;
+state.pendingStudentFiles = {};
+
+function isLikelyTextFile(file) {
+  if (!file) return false;
+  const mime = (file.type || '').toLowerCase();
+  const name = (file.name || '').toLowerCase();
+  if (
+    mime.startsWith('text/') ||
+    mime.includes('json') ||
+    mime.includes('xml') ||
+    mime.includes('javascript')
+  ) {
+    return true;
+  }
+  return /\.(txt|md|csv|json|xml|html|css|js|ts|py|java|c|cpp|h|cs|sql|sh|yml|yaml|tex)$/i.test(name);
+}
+
+function readUploadedFilePayload(file) {
+  return new Promise((resolve) => {
+    if (!file) return resolve(null);
+    const mime = file.type || 'application/octet-stream';
+    const dataUrlReader = new FileReader();
+    dataUrlReader.onload = () => {
+      const dataUrl = typeof dataUrlReader.result === 'string' ? dataUrlReader.result : '';
+      if (isLikelyTextFile(file)) {
+        const textReader = new FileReader();
+        textReader.onload = () => {
+          const textContent = typeof textReader.result === 'string' ? textReader.result.slice(0, 15000) : '';
+          resolve({
+            fileName: file.name,
+            fileMime: mime,
+            fileDataUrl: dataUrl,
+            textContent
+          });
+        };
+        textReader.onerror = () =>
+          resolve({ fileName: file.name, fileMime: mime, fileDataUrl: dataUrl, textContent: '' });
+        textReader.readAsText(file);
+      } else {
+        resolve({
+          fileName: file.name,
+          fileMime: mime,
+          fileDataUrl: dataUrl,
+          textContent: ''
+        });
+      }
+    };
+    dataUrlReader.onerror = () => resolve(null);
+    dataUrlReader.readAsDataURL(file);
+  });
+}
+
+function formatSubmissionTypeLabel(type) {
+  if (type === 'GITHUB_ONLY') return 'Link / URL Only';
+  if (type === 'FILE_OR_TEXT') return 'File Upload / Written Text Only';
+  return 'File Upload, Link / URL, or Text';
+}
+
+function isAssignmentPastDueClient(dueDateStr) {
+  if (!dueDateStr || !String(dueDateStr).trim()) return false;
+  const raw = String(dueDateStr).trim();
+  const normalizedIso = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? `${raw}T23:59:59` : raw;
+  const dueTime = new Date(normalizedIso).getTime();
+  if (Number.isNaN(dueTime)) return false;
+  return Date.now() > dueTime;
+}
+
+function formatAssignmentDueDateBadgeHtml(dueDateStr) {
+  if (!dueDateStr || !String(dueDateStr).trim()) {
+    return '<span class="pill-tag">📅 No Deadline</span>';
+  }
+  const raw = String(dueDateStr).trim();
+  const display = raw.replace('T', ' ');
+  const pastDue = isAssignmentPastDueClient(raw);
+  if (pastDue) {
+    return `<span class="status-pill OUT_OF_RANGE">⛔ Deadline Passed (${display})</span>`;
+  }
+  return `<span class="status-pill PRESENT">📅 Submit By: ${display}</span>`;
+}
+
+function renderAssignmentGuidelinesBoxHtml(a) {
+  const hasRefLink = Boolean(a.reference_url && a.reference_url.trim());
+  const hasRefFile = Boolean(a.reference_file_name && a.reference_file_name.trim());
+  const hasRefContent = Boolean(a.reference_file_content && a.reference_file_content.trim());
+  if (!hasRefLink && !hasRefFile && !hasRefContent) return '';
+
+  return `
+    <div class="alert alert-info mt-8" style="background:#f8fafc;border:1px solid #cbd5e1;color:#0f172a">
+      <div><strong>📋 Lecturer Assignment Guidelines &amp; Reference Materials:</strong></div>
+      ${hasRefLink
+        ? `<div class="mt-8">🔗 <strong>Instruction Link:</strong> <a href="${a.reference_url}" target="_blank" rel="noopener">${a.reference_url}</a></div>`
+        : ''
+      }
+      ${hasRefFile
+        ? `<div class="mt-8">📄 <strong>Instruction File:</strong> ${
+            a.reference_file_data_url
+              ? `<a href="${a.reference_file_data_url}" download="${a.reference_file_name}" class="btn btn-sm btn-outline" style="margin-left:6px">📥 Download ${a.reference_file_name}</a>`
+              : `<span>${a.reference_file_name}</span>`
+          }</div>`
+        : ''
+      }
+      ${hasRefContent
+        ? `<details class="mt-8">
+             <summary style="cursor:pointer;font-weight:600;color:#2563eb">👁️ View Instruction File Content / Questions</summary>
+             <div class="markdown-box mt-8" style="max-height:240px;overflow:auto;white-space:pre-wrap">${a.reference_file_content.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</div>
+           </details>`
+        : ''
+      }
+    </div>
+  `;
+}
+
+document.getElementById('assignRefFileInput')?.addEventListener('change', async (e) => {
+  const file = e.target.files?.[0];
+  const badge = document.getElementById('assignRefFileBadge');
+  if (!file) {
+    state.pendingAssignRefFile = null;
+    if (badge) {
+      badge.textContent = '';
+      badge.classList.add('hidden');
+    }
+    return;
+  }
+  const payload = await readUploadedFilePayload(file);
+  state.pendingAssignRefFile = payload;
+  if (badge && payload) {
+    badge.textContent = `✅ Ready to attach: ${payload.fileName} (${Math.round(file.size / 1024)} KB)`;
+    badge.classList.remove('hidden');
+  }
+});
+
 document.getElementById('createAssignmentForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const title = document.getElementById('assignTitle').value.trim();
   const description = document.getElementById('assignDesc').value.trim();
   const submissionType = document.getElementById('assignType').value;
   const dueDate = document.getElementById('assignDue').value;
+  const referenceUrl = document.getElementById('assignRefUrl')?.value.trim() || '';
+  const refFile = state.pendingAssignRefFile;
 
-  await fetch('/api/assignments', {
+  const res = await fetch('/api/assignments', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -2641,17 +2775,33 @@ document.getElementById('createAssignmentForm').addEventListener('submit', async
       title,
       description,
       submissionType,
-      dueDate
+      dueDate,
+      referenceUrl,
+      referenceFileName: refFile?.fileName || '',
+      referenceFileContent: refFile?.textContent || '',
+      referenceFileDataUrl: refFile?.fileDataUrl || '',
+      referenceFileMime: refFile?.fileMime || ''
     })
   });
+  const data = await res.json();
+  if (data.error) return alert(data.error);
+
   e.target.reset();
+  state.pendingAssignRefFile = null;
+  const badge = document.getElementById('assignRefFileBadge');
+  if (badge) {
+    badge.textContent = '';
+    badge.classList.add('hidden');
+  }
   await loadAdminCourseData();
 });
 
 async function renderAdminAssignments(assignments) {
   const sel = document.getElementById('adminAssignmentSelect');
+  const infoBox = document.getElementById('adminSelectedAssignmentInfo');
   sel.innerHTML = '';
   if (assignments.length === 0) {
+    if (infoBox) infoBox.innerHTML = '';
     document.getElementById('adminSubmissionsList').innerHTML =
       '<p class="card-desc">No assignments created yet.</p>';
     return;
@@ -2664,7 +2814,7 @@ async function renderAdminAssignments(assignments) {
   assignments.forEach((a) => {
     const opt = document.createElement('option');
     opt.value = a.id;
-    opt.textContent = `${a.title} [${a.submission_type}] (${a.submission_count} submissions)`;
+    opt.textContent = `${a.title} (${a.submission_count} submissions)`;
     if (a.id === state.selectedAssignmentId) opt.selected = true;
     sel.appendChild(opt);
   });
@@ -2678,6 +2828,28 @@ document.getElementById('adminAssignmentSelect').addEventListener('change', asyn
 });
 
 async function loadAdminSubmissionsForSelected(assignmentId) {
+  const selectedAssign = (state.assignments || []).find((a) => a.id === Number(assignmentId));
+  const infoBox = document.getElementById('adminSelectedAssignmentInfo');
+  if (infoBox) {
+    if (selectedAssign) {
+      infoBox.innerHTML = `
+        <div class="submission-card" style="background:#f8fafc">
+          <div class="card-header">
+            <strong>📌 ${selectedAssign.title}</strong>
+            <div>
+              ${formatAssignmentDueDateBadgeHtml(selectedAssign.due_date)}
+              <span class="pill-tag">${formatSubmissionTypeLabel(selectedAssign.submission_type)}</span>
+            </div>
+          </div>
+          ${selectedAssign.description ? `<p class="card-desc mt-8">${selectedAssign.description}</p>` : ''}
+          ${renderAssignmentGuidelinesBoxHtml(selectedAssign)}
+        </div>
+      `;
+    } else {
+      infoBox.innerHTML = '';
+    }
+  }
+
   const res = await fetch(`/api/assignments/${assignmentId}/submissions`);
   const data = await res.json();
   const subs = data.submissions || [];
@@ -2696,22 +2868,29 @@ async function loadAdminSubmissionsForSelected(assignmentId) {
           <div>
             <strong>👩‍🎓 ${s.student_name}</strong> <small>(${s.student_email})</small>
           </div>
-          ${s.score ? `<span class="status-pill PRESENT">LLM Benchmark: ${s.score}/100</span>` : ''}
+          ${s.score !== null && s.score !== undefined ? `<span class="status-pill PRESENT">AI Score (Based on Guidelines): ${s.score}/100</span>` : ''}
         </div>
         ${s.repo_url
-          ? `<p>🔗 <strong>GitHub Repo:</strong> <a href="${s.repo_url}" target="_blank">${s.repo_url}</a></p>`
+          ? `<p>🔗 <strong>Submitted Link:</strong> <a href="${s.repo_url}" target="_blank" rel="noopener">${s.repo_url}</a></p>`
           : ''
         }
-        ${s.file_name ? `<p>📄 <strong>Uploaded File:</strong> ${s.file_name}</p>` : ''}
+        ${s.file_name
+          ? `<p>📄 <strong>Uploaded File:</strong> ${s.file_name} ${
+              s.file_data_url
+                ? `<a href="${s.file_data_url}" download="${s.file_name}" class="btn btn-sm btn-outline" style="margin-left:6px">📥 Download</a>`
+                : ''
+            }</p>`
+          : ''
+        }
         ${s.content ? `<div class="markdown-box">${s.content}</div>` : ''}
         <div class="mt-8">
           <button class="btn btn-sm btn-accent" onclick="triggerLlmHomeworkAnalysis(${s.id})">
-            🤖 ${s.llm_review ? 'Refresh LLM Review & Peer Comparison' : 'Run LLM Review & Peer Comparison'}
+            🤖 ${s.llm_review ? 'Re-evaluate Against Assignment Guidelines & Peers' : 'Evaluate Against Assignment Guidelines & Peers'}
           </button>
         </div>
         ${s.llm_review
           ? `
-            <div class="mt-8"><strong>🤖 LLM Deep Review:</strong>${renderMarkdownAndMathHtml(s.llm_review)}</div>
+            <div class="mt-8"><strong>🤖 AI Evaluation (Based on Assignment Guidelines):</strong>${renderMarkdownAndMathHtml(s.llm_review)}</div>
             <div class="mt-8"><strong>📊 Anonymous Comparison to Classmates:</strong>${renderMarkdownAndMathHtml(s.llm_comparison)}</div>
           `
           : ''
@@ -3120,28 +3299,37 @@ async function renderStudentAssignments(assignments) {
     const allSubs = subData.submissions || [];
     const mySub = allSubs.find((s) => s.student_id === state.user.id);
 
-    const allowGithub = a.submission_type === 'GITHUB_ONLY' || a.submission_type === 'BOTH';
+    const allowLink = a.submission_type === 'GITHUB_ONLY' || a.submission_type === 'BOTH';
     const allowFileText = a.submission_type === 'FILE_OR_TEXT' || a.submission_type === 'BOTH';
+    const isPastDue = isAssignmentPastDueClient(a.due_date);
 
     blocks.push(`
       <div class="submission-card">
         <div class="card-header">
           <div>
             <h4>${a.title}</h4>
-            <p class="card-desc">${a.description}</p>
+            ${a.description ? `<p class="card-desc">${a.description}</p>` : ''}
           </div>
           <div>
-            <span class="pill-tag">Allowed Format: ${a.submission_type}</span>
+            ${formatAssignmentDueDateBadgeHtml(a.due_date)}
+            <span class="pill-tag">${formatSubmissionTypeLabel(a.submission_type)}</span>
             <span class="pill-tag">Peers Submitted: ${allSubs.length}</span>
           </div>
         </div>
 
-        <form onsubmit="submitStudentHomework(event, ${a.id})">
-          ${allowGithub
+        ${renderAssignmentGuidelinesBoxHtml(a)}
+
+        ${isPastDue
+        ? `<div class="alert alert-danger mt-12">⛔ <strong>Submission Closed:</strong> The submission deadline (${a.due_date.replace('T', ' ')}) has passed.</div>`
+        : ''
+      }
+
+        <form class="mt-12" onsubmit="submitStudentHomework(event, ${a.id})">
+          ${allowLink
         ? `
               <div class="form-group">
-                <label>🔗 GitHub Repository URL ${a.submission_type === 'GITHUB_ONLY' ? '(Required)' : ''}</label>
-                <input type="url" id="hwRepo_${a.id}" value="${mySub?.repo_url || ''}" placeholder="https://github.com/username/I2SE_Exe2" ${a.submission_type === 'GITHUB_ONLY' ? 'required' : ''} />
+                <label>🔗 Submission Link / URL ${a.submission_type === 'GITHUB_ONLY' ? '(Required)' : '(Optional — Google Docs, Drive, Canva, Web, Git, etc.)'}</label>
+                <input type="url" id="hwRepo_${a.id}" value="${mySub?.repo_url || ''}" placeholder="https://..." ${a.submission_type === 'GITHUB_ONLY' ? 'required' : ''} ${isPastDue ? 'disabled' : ''} />
               </div>
             `
         : ''
@@ -3149,20 +3337,25 @@ async function renderStudentAssignments(assignments) {
           ${allowFileText
         ? `
               <div class="form-group">
-                <label>📄 Upload Homework File or Paste Solution / Design Summary</label>
-                <input type="file" onchange="loadHomeworkFileToText(event, ${a.id})" style="margin-bottom:8px" />
+                <label>📄 Upload Solution File (PDF, Document, Image, Presentation, or Code) &amp;/or Write Your Answers</label>
+                <input type="file" onchange="loadHomeworkFileToText(event, ${a.id})" style="margin-bottom:8px" ${isPastDue ? 'disabled' : ''} />
                 <input type="hidden" id="hwFileName_${a.id}" value="${mySub?.file_name || ''}" />
-                <textarea id="hwContent_${a.id}" rows="3" placeholder="Paste your code, architecture overview, or upload a file above...">${mySub?.content || ''}</textarea>
+                <div id="hwFileBadge_${a.id}" class="text-muted" style="margin-bottom:6px;font-size:0.85rem">
+                  ${mySub?.file_name ? `📎 Current attached file: <strong>${mySub.file_name}</strong>` : ''}
+                </div>
+                <textarea id="hwContent_${a.id}" rows="4" placeholder="Write your answers, essay, explanation, or notes here (or upload a file above)..." ${isPastDue ? 'disabled' : ''}>${mySub?.content || ''}</textarea>
               </div>
             `
         : ''
       }
           <div class="form-split">
-            <button type="submit" class="btn btn-primary">💾 Save / Upload My Homework</button>
+            <button type="submit" class="btn btn-primary" ${isPastDue ? 'disabled' : ''}>
+              ${isPastDue ? '⛔ Submission Closed (Past Due Date)' : '💾 Save / Submit My Assignment'}
+            </button>
             ${mySub
         ? `
                 <button type="button" class="btn btn-accent" onclick="triggerLlmHomeworkAnalysis(${mySub.id})">
-                  🤖 Get LLM Review &amp; Compare to Classmates (${allSubs.length} Submissions)
+                  🤖 Get AI Grade &amp; Review (Based on Guidelines &amp; ${allSubs.length} Peers)
                 </button>
               `
         : ''
@@ -3173,9 +3366,9 @@ async function renderStudentAssignments(assignments) {
         ${mySub?.llm_review
         ? `
             <div class="alert alert-info mt-12">
-              <strong>🎯 Estimated LLM Benchmark Score: ${mySub.score}/100</strong>
+              <strong>🎯 AI Score (Based on Lecturer's Assignment Guidelines): ${mySub.score}/100</strong>
             </div>
-            <div class="mt-8"><strong>🤖 Your Individual LLM Deep Review:</strong>${renderMarkdownAndMathHtml(mySub.llm_review)}</div>
+            <div class="mt-8"><strong>🤖 Detailed Review Against Assignment Instructions:</strong>${renderMarkdownAndMathHtml(mySub.llm_review)}</div>
             <div class="mt-8"><strong>📊 Anonymous Comparison to Other Students' Work:</strong>${renderMarkdownAndMathHtml(mySub.llm_comparison)}</div>
           `
         : ''
@@ -3187,15 +3380,23 @@ async function renderStudentAssignments(assignments) {
   container.innerHTML = blocks.join('');
 }
 
-window.loadHomeworkFileToText = function (event, assignmentId) {
+window.loadHomeworkFileToText = async function (event, assignmentId) {
   const file = event.target.files[0];
   if (!file) return;
   document.getElementById(`hwFileName_${assignmentId}`).value = file.name;
-  const reader = new FileReader();
-  reader.onload = (ev) => {
-    document.getElementById(`hwContent_${assignmentId}`).value = ev.target.result.slice(0, 4000);
-  };
-  reader.readAsText(file);
+  const payload = await readUploadedFilePayload(file);
+  if (!payload) return;
+  state.pendingStudentFiles[assignmentId] = payload;
+
+  const badgeEl = document.getElementById(`hwFileBadge_${assignmentId}`);
+  if (badgeEl) {
+    badgeEl.innerHTML = `✅ Ready to upload: <strong>${payload.fileName}</strong> (${Math.round(file.size / 1024)} KB)`;
+  }
+
+  const contentEl = document.getElementById(`hwContent_${assignmentId}`);
+  if (contentEl && payload.textContent && !contentEl.value.trim()) {
+    contentEl.value = payload.textContent.slice(0, 8000);
+  }
 };
 
 window.submitStudentHomework = async function (event, assignmentId) {
@@ -3203,6 +3404,7 @@ window.submitStudentHomework = async function (event, assignmentId) {
   const repoEl = document.getElementById(`hwRepo_${assignmentId}`);
   const contentEl = document.getElementById(`hwContent_${assignmentId}`);
   const fileEl = document.getElementById(`hwFileName_${assignmentId}`);
+  const pendingFile = state.pendingStudentFiles[assignmentId];
 
   const res = await fetch('/api/submissions', {
     method: 'POST',
@@ -3212,11 +3414,14 @@ window.submitStudentHomework = async function (event, assignmentId) {
       studentId: state.user.id,
       repoUrl: repoEl ? repoEl.value : '',
       content: contentEl ? contentEl.value : '',
-      fileName: fileEl ? fileEl.value : ''
+      fileName: pendingFile?.fileName || (fileEl ? fileEl.value : ''),
+      fileDataUrl: pendingFile?.fileDataUrl || '',
+      fileMime: pendingFile?.fileMime || ''
     })
   });
   const data = await res.json();
   if (data.error) return alert(data.error);
+  delete state.pendingStudentFiles[assignmentId];
   await loadStudentCourseData();
 };
 
@@ -3400,6 +3605,19 @@ socket.on('poll:closed', (poll) => {
 socket.on('summary:published', (summary) => {
   if (!state.user || summary.course_id !== state.activeCourseId) return;
   if (state.user.role === 'STUDENT') loadStudentCourseData();
+});
+
+socket.on('assignment:created', (assignment) => {
+  if (!state.user || assignment.course_id !== state.activeCourseId) return;
+  if (state.user.role === 'ADMIN') loadAdminCourseData();
+  else loadStudentCourseData();
+});
+
+socket.on('submission:updated', () => {
+  if (!state.user) return;
+  if (state.user.role === 'ADMIN') {
+    if (state.selectedAssignmentId) loadAdminSubmissionsForSelected(state.selectedAssignmentId);
+  }
 });
 
 initApp();

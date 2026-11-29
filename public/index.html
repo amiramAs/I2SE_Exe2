@@ -35,9 +35,12 @@
     <div id="userControls" class="user-controls hidden">
       <div class="ui-variant-switcher" role="group" aria-label="UI Design Variation">
         <span class="ui-variant-label">🎨 Design:</span>
-        <button type="button" class="ui-variant-btn active" data-uivariant="a" title="Variation A: Clean Light SaaS">A</button>
-        <button type="button" class="ui-variant-btn" data-uivariant="b" title="Variation B: Contrast Slate Sidebar">B</button>
-        <button type="button" class="ui-variant-btn" data-uivariant="c" title="Variation C: Minimal Monochrome">C</button>
+        <button type="button" class="ui-variant-btn active" data-uivariant="a"
+          title="Variation A: Clean Light SaaS">A</button>
+        <button type="button" class="ui-variant-btn" data-uivariant="b"
+          title="Variation B: Contrast Slate Sidebar">B</button>
+        <button type="button" class="ui-variant-btn" data-uivariant="c"
+          title="Variation C: Minimal Monochrome">C</button>
       </div>
 
       <div class="course-selector-wrap">
@@ -425,7 +428,8 @@
                 <span class="gear-spinner" aria-hidden="true">⚙️</span>
                 <div class="summary-processing-text">
                   <strong>Generating AI Lecture Summary...</strong>
-                  <small id="summaryProcessingSubtext">Contacting Google Gemini AI to transcribe and summarize the lecture recording, please wait...</small>
+                  <small id="summaryProcessingSubtext">Contacting Google Gemini AI to transcribe and summarize the
+                    lecture recording, please wait...</small>
                 </div>
               </div>
               <div id="summaryErrorAlert" class="alert alert-danger hidden mt-12"></div>
@@ -448,30 +452,43 @@
               <h3>📂 Open New Assignment</h3>
               <div class="form-group mt-8">
                 <label>Title</label>
-                <input type="text" id="assignTitle" placeholder="Assignment Title" required />
+                <input type="text" id="assignTitle" placeholder="Assignment Title (e.g. Ex 1, Essay, Case Study, Project...)" required />
               </div>
               <div class="form-group">
-                <label>Instructions</label>
-                <textarea id="assignDesc" rows="3" placeholder="Assignment instructions..." required></textarea>
+                <label>Questions / Instructions Summary</label>
+                <textarea id="assignDesc" rows="3" placeholder="Write questions, rubric, or assignment instructions (visible to students & used by AI for grading)..."></textarea>
               </div>
               <div class="form-group">
-                <label>Submission Type</label>
+                <label>📄 Instruction File (Questions / Project Guidelines — Visible to Students &amp; AI)</label>
+                <input type="file" id="assignRefFileInput" />
+                <small id="assignRefFileBadge" class="text-muted hidden"></small>
+              </div>
+              <div class="form-group">
+                <label>🔗 Instruction / Reference Link (Optional — Google Doc, Drive, Article, Git, etc.)</label>
+                <input type="url" id="assignRefUrl" placeholder="https://..." />
+              </div>
+              <div class="form-group">
+                <label>Allowed Student Submission Format</label>
                 <select id="assignType" class="select-input">
-                  <option value="BOTH">GitHub Repo OR File/Code</option>
-                  <option value="GITHUB_ONLY">GitHub Repo Link Only</option>
-                  <option value="FILE_OR_TEXT">File / Code Upload Only</option>
+                  <option value="BOTH">File Upload, Link / URL, or Written Text</option>
+                  <option value="FILE_OR_TEXT">File Upload or Written Text Only</option>
+                  <option value="GITHUB_ONLY">Link / URL Only (Drive, Docs, Web, Git, etc.)</option>
                 </select>
               </div>
-              <input type="hidden" id="assignDue" value="2026-11-30" />
+              <div class="form-group">
+                <label>📅 Submission Due Date / Deadline (Optional — leave empty for no deadline)</label>
+                <input type="datetime-local" id="assignDue" />
+              </div>
               <button type="submit" class="btn btn-primary">Create Assignment</button>
             </form>
 
             <div>
               <div class="card-header">
-                <h3>Student Submissions</h3>
-                <select id="adminAssignmentSelect" class="select-input" style="width:220px"></select>
+                <h3>Assignments &amp; Student Submissions</h3>
+                <select id="adminAssignmentSelect" class="select-input" style="width:240px"></select>
               </div>
-              <div id="adminSubmissionsList" class="submissions-list"></div>
+              <div id="adminSelectedAssignmentInfo" class="mt-8"></div>
+              <div id="adminSubmissionsList" class="submissions-list mt-8"></div>
             </div>
           </div>
         </div>

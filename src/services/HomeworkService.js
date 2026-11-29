@@ -5,25 +5,85 @@ class HomeworkService {
   }
 
   /**
-   * Lecturer opens an assignment and defines the allowed submission format:
-   * 'GITHUB_ONLY', 'FILE_OR_TEXT', or 'BOTH'
+   * Lecturer opens an assignment with optional instruction/guideline file and/or link
+   * that students can view/download, and defines the allowed submission format.
+   * Backwards-compatible with positional arguments or an options object.
    */
-  createAssignment(courseId, title, description, submissionType = 'BOTH', dueDate = null) {
-    if (!title || !title.trim()) {
+  createAssignment(
+    courseId,
+    title,
+    description = '',
+    submissionType = 'BOTH',
+    dueDate = null,
+    referenceOptions = {}
+  ) {
+    // Allow calling createAssignment({ courseId, title, ... }) as an object too
+    if (typeof courseId === 'object' && courseId !== null) {
+      const opts = courseId;
+      return this.createAssignment(
+        opts.courseId,
+        opts.title,
+        opts.description,
+        opts.submissionType || 'BOTH',
+        opts.dueDate || null,
+        opts
+      );
+    }
+
+    if (!title || !String(title).trim()) {
       throw new Error('Assignment title is required.');
     }
-    if (!['GITHUB_ONLY', 'FILE_OR_TEXT', 'BOTH'].includes(submissionType)) {
-      throw new Error('Invalid submission_type. Must be GITHUB_ONLY, FILE_OR_TEXT, or BOTH.');
-    }
+
+    const normalizedType = this._normalizeSubmissionType(submissionType);
+    const normalizedDueDate = dueDate && String(dueDate).trim() ? String(dueDate).trim() : null;
+    const refUrl = (referenceOptions?.referenceUrl || '').trim() || null;
+    const refFileName = (referenceOptions?.referenceFileName || '').trim() || null;
+    const refFileContent = (referenceOptions?.referenceFileContent || '').trim() || null;
+    const refFileDataUrl = (referenceOptions?.referenceFileDataUrl || '').trim() || null;
+    const refFileMime = (referenceOptions?.referenceFileMime || '').trim() || null;
 
     const res = this.db
       .prepare(`
-        INSERT INTO assignments (course_id, title, description, submission_type, due_date)
-        VALUES (?, ?, ?, ?, ?)
+        INSERT INTO assignments (
+          course_id,
+          title,
+          description,
+          submission_type,
+          due_date,
+          reference_url,
+          reference_file_name,
+          reference_file_content,
+          reference_file_data_url,
+          reference_file_mime
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
-      .run(courseId, title.trim(), (description || '').trim(), submissionType, dueDate);
+      .run(
+        Number(courseId),
+        String(title).trim(),
+        String(description || '').trim(),
+        normalizedType,
+        normalizedDueDate,
+        refUrl,
+        refFileName,
+        refFileContent,
+        refFileDataUrl,
+        refFileMime
+      );
 
     return this.getAssignmentById(Number(res.lastInsertRowid));
+  }
+
+  _normalizeSubmissionType(submissionType) {
+    const type = String(submissionType || 'BOTH').trim().toUpperCase();
+    // Map LINK_ONLY -> GITHUB_ONLY and FILE_OR_LINK -> BOTH if old DB CHECK constraint is present,
+    // while keeping semantic validation flexible for any URL or file.
+    if (type === 'LINK_ONLY') return 'GITHUB_ONLY';
+    if (type === 'FILE_OR_LINK') return 'BOTH';
+    if (!['GITHUB_ONLY', 'FILE_OR_TEXT', 'BOTH'].includes(type)) {
+      throw new Error('Invalid submission_type. Must be GITHUB_ONLY (Link Only), FILE_OR_TEXT (File/Text Only), or BOTH.');
+    }
+    return type;
   }
 
   getAssignmentById(assignmentId) {
@@ -42,40 +102,88 @@ class HomeworkService {
       .all(courseId);
   }
 
+  isAssignmentPastDue(assignment) {
+    if (!assignment || !assignment.due_date || !String(assignment.due_date).trim()) {
+      return false;
+    }
+    const raw = String(assignment.due_date).trim();
+    // If only a date YYYY-MM-DD is given, allow until 23:59:59 of that day
+    const normalizedIso = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? `${raw}T23:59:59` : raw;
+    const dueTime = new Date(normalizedIso).getTime();
+    if (Number.isNaN(dueTime)) return false;
+    return Date.now() > dueTime;
+  }
+
   /**
-   * Student submits or updates their homework for an assignment according to the lecturer's configured submission_type
+   * Student submits or updates their homework for an assignment.
+   * Supports any link (Google Docs, Drive, GitHub, Canva, website, etc.), uploaded file (PDF, image, doc, code, text), or text answer.
    */
-  submitHomework({ assignmentId, studentId, repoUrl = '', content = '', fileName = '' }) {
+  submitHomework({
+    assignmentId,
+    studentId,
+    repoUrl = '',
+    linkUrl = '',
+    content = '',
+    fileName = '',
+    fileDataUrl = '',
+    fileMime = ''
+  }) {
     const assignment = this.getAssignmentById(assignmentId);
     if (!assignment) {
       throw new Error('Assignment not found.');
     }
 
-    const cleanRepo = (repoUrl || '').trim();
+    if (this.isAssignmentPastDue(assignment)) {
+      throw new Error(`Submission deadline has passed (Due date was: ${assignment.due_date.replace('T', ' ')}).`);
+    }
+
+    const cleanUrl = (linkUrl || repoUrl || '').trim();
     const cleanContent = (content || '').trim();
     const cleanFile = (fileName || '').trim();
+    const cleanDataUrl = (fileDataUrl || '').trim();
+    const cleanMime = (fileMime || '').trim();
+    const hasFileOrText = Boolean(cleanContent || cleanFile || cleanDataUrl);
 
-    if (assignment.submission_type === 'GITHUB_ONLY' && !cleanRepo) {
-      throw new Error('This assignment requires a GitHub Repository URL.');
+    if (assignment.submission_type === 'GITHUB_ONLY' && !cleanUrl) {
+      throw new Error('This assignment requires a Link / URL (or GitHub Repository URL).');
     }
-    if (assignment.submission_type === 'FILE_OR_TEXT' && !cleanContent && !cleanFile) {
-      throw new Error('This assignment requires a file or text/code submission.');
+    if (assignment.submission_type === 'FILE_OR_TEXT' && !hasFileOrText) {
+      throw new Error('This assignment requires an uploaded file or text answer.');
     }
-    if (assignment.submission_type === 'BOTH' && !cleanRepo && !cleanContent && !cleanFile) {
-      throw new Error('Please provide a GitHub Repository URL and/or upload your homework file/code.');
+    if (assignment.submission_type === 'BOTH' && !cleanUrl && !hasFileOrText) {
+      throw new Error('Please provide a link/URL, upload a file, or write your answer.');
     }
 
     this.db
       .prepare(`
-        INSERT INTO submissions (assignment_id, student_id, repo_url, file_name, content, submitted_at)
-        VALUES (?, ?, ?, ?, ?, datetime('now'))
+        INSERT INTO submissions (
+          assignment_id,
+          student_id,
+          repo_url,
+          file_name,
+          content,
+          file_data_url,
+          file_mime,
+          submitted_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
         ON CONFLICT(assignment_id, student_id) DO UPDATE SET
           repo_url = excluded.repo_url,
           file_name = COALESCE(NULLIF(excluded.file_name, ''), submissions.file_name),
           content = excluded.content,
+          file_data_url = COALESCE(NULLIF(excluded.file_data_url, ''), submissions.file_data_url),
+          file_mime = COALESCE(NULLIF(excluded.file_mime, ''), submissions.file_mime),
           submitted_at = datetime('now')
       `)
-      .run(assignmentId, studentId, cleanRepo || null, cleanFile || null, cleanContent || null);
+      .run(
+        assignmentId,
+        studentId,
+        cleanUrl || null,
+        cleanFile || null,
+        cleanContent || null,
+        cleanDataUrl || null,
+        cleanMime || null
+      );
 
     return this.getStudentSubmission(assignmentId, studentId);
   }
@@ -103,36 +211,79 @@ class HomeworkService {
   }
 
   /**
-   * Best-effort fetch of a public GitHub repository's README/metadata when a student submits a GitHub link
+   * Best-effort fetch of text content from any public URL (e.g., GitHub repo, Google Docs public link, article, or web page)
+   * Used both for the Lecturer's instruction link and the Student's submitted link!
    */
-  async fetchGitHubRepoSummary(repoUrl) {
-    if (!repoUrl) return '';
-    const match = repoUrl.match(/github\.com\/([^/]+)\/([^/#?]+)/i);
-    if (!match) return '';
-    const owner = match[1];
-    const repo = match[2].replace(/\.git$/i, '');
+  async fetchUrlReferenceSummary(targetUrl) {
+    if (!targetUrl || typeof targetUrl !== 'string') return '';
+    const trimmed = targetUrl.trim();
+    if (!/^https?:\/\//i.test(trimmed)) return '';
 
+    // 1. Special handling if it happens to be a GitHub repository URL
+    const ghMatch = trimmed.match(/github\.com\/([^/]+)\/([^/#?]+)/i);
+    if (ghMatch && !trimmed.includes('/blob/') && !trimmed.includes('/raw/')) {
+      const owner = ghMatch[1];
+      const repo = ghMatch[2].replace(/\.git$/i, '');
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 3000);
+        const resp = await fetch(`https://api.github.com/repos/${owner}/${repo}/readme`, {
+          headers: { Accept: 'application/vnd.github.v3.raw', 'User-Agent': 'LiveClass-AI' },
+          signal: controller.signal
+        });
+        clearTimeout(timer);
+        if (resp.ok) {
+          const text = await resp.text();
+          return text.slice(0, 3500);
+        }
+      } catch {
+        // Fall through to generic URL fetch
+      }
+    }
+
+    // 2. General HTTP/HTTPS URL text extraction (HTML / Markdown / Plain text)
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 2500);
-      const resp = await fetch(`https://api.github.com/repos/${owner}/${repo}/readme`, {
-        headers: { Accept: 'application/vnd.github.v3.raw', 'User-Agent': 'LiveClass-AI' },
+      const timer = setTimeout(() => controller.abort(), 3500);
+      const resp = await fetch(trimmed, {
+        headers: { 'User-Agent': 'LiveClass-AI/1.0' },
         signal: controller.signal
       });
       clearTimeout(timer);
-      if (resp.ok) {
-        const text = await resp.text();
-        return text.slice(0, 1500);
+      if (!resp.ok) return '';
+      const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+      if (
+        contentType.includes('text/') ||
+        contentType.includes('application/json') ||
+        contentType.includes('application/xml')
+      ) {
+        const raw = await resp.text();
+        // Strip HTML tags if it's an HTML page
+        const plain = raw
+          .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+          .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+          .replace(/<[^>]+>/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+        return plain.slice(0, 3500);
       }
     } catch {
-      // Offline or rate-limited; proceed gracefully
+      // Offline or unreachable URL; proceed gracefully
     }
     return '';
   }
 
   /**
-   * Triggered on-demand when the student clicks "Get LLM Review & Peer Comparison" (or when inspected by the lecturer).
-   * Compares the student's work against all other students who have submitted up to this moment.
+   * Backwards-compatible alias
+   */
+  async fetchGitHubRepoSummary(repoUrl) {
+    return this.fetchUrlReferenceSummary(repoUrl);
+  }
+
+  /**
+   * Triggered on-demand when the student or lecturer clicks "Get LLM Review & Peer Comparison".
+   * Evaluates the student's submission directly against the Lecturer's instruction file/link/questions,
+   * and compares it anonymously against all other students who have submitted up to this moment.
    */
   async generateOnDemandReview(submissionId) {
     const target = this.getSubmissionById(submissionId);
@@ -145,18 +296,33 @@ class HomeworkService {
       .prepare('SELECT * FROM submissions WHERE assignment_id = ? AND student_id != ? ORDER BY id ASC')
       .all(target.assignment_id, target.student_id);
 
-    let enrichedContent = target.content || '';
-    if (target.repo_url && enrichedContent.length < 200) {
-      const readmeExcerpt = await this.fetchGitHubRepoSummary(target.repo_url);
-      if (readmeExcerpt) {
-        enrichedContent = `${enrichedContent}\n\n[Fetched GitHub README]:\n${readmeExcerpt}`.trim();
+    // Enrich student submission content if they provided a link
+    let enrichedStudentContent = target.content || '';
+    if (target.repo_url) {
+      const fetchedLinkText = await this.fetchUrlReferenceSummary(target.repo_url);
+      if (fetchedLinkText) {
+        enrichedStudentContent = `${enrichedStudentContent}\n\n[Extracted Content from Student Link (${target.repo_url})]:\n${fetchedLinkText}`.trim();
       }
     }
 
+    // Enrich lecturer assignment instructions if the lecturer provided an instruction link
+    let enrichedReferenceContent = assignment.reference_file_content || '';
+    if (assignment.reference_url) {
+      const fetchedRefLinkText = await this.fetchUrlReferenceSummary(assignment.reference_url);
+      if (fetchedRefLinkText) {
+        enrichedReferenceContent = `${enrichedReferenceContent}\n\n[Extracted Content from Lecturer Instruction Link (${assignment.reference_url})]:\n${fetchedRefLinkText}`.trim();
+      }
+    }
+
+    const enrichedAssignment = {
+      ...assignment,
+      effective_reference_content: enrichedReferenceContent
+    };
+
     const feedback = await this.llmService.reviewAndCompareHomework(
-      { ...target, content: enrichedContent },
+      { ...target, content: enrichedStudentContent },
       peerSubmissions,
-      assignment
+      enrichedAssignment
     );
 
     this.db
