@@ -77,7 +77,8 @@ flowchart LR
   5. Lecturer opens LiveClass AI on their smartphone (logged in as `ADMIN`), taps **"Snap Classroom Photo"**, and photographs the lecture hall.
   6. Server/AI detects $N_{\text{photo}}$ persons and pushes the annotated result to the lecturer's laptop via Socket.IO.
 - **Extensions (Alternative Flows)**:
-  - **3a. Remote Spoofing Attempt ($d > R_{\text{max}}$)**: Server rejects automatic verification or flags status as `OUT_OF_RANGE` with distance in meters.
+  - **1a / 3a. GPS Permission Blocked or Unavailable**: If the browser blocks Geolocation (user denied permission, device location services disabled, or non-HTTPS origin), the system halts session creation or student check-in and displays a diagnostic alert explaining how to enable GPS permission.
+  - **3b. Remote Spoofing Attempt ($d > R_{\text{max}}$)**: Server flags status as `OUT_OF_RANGE` (`verified: false`) and displays the exact measured distance in meters and GPS coordinates.
   - **6a. Headcount Discrepancy ($N_{\text{digital}} > N_{\text{photo}}$)**: Dashboard displays a red fraud alert banner (`Warning: 24 students registered digitally, but only 19 people detected in classroom photo!`). Lecturer inspects the live table and manually unchecks absent students.
 
 ### UC-05 & UC-06: Live & Offline Q&A, Threaded Replies, Bidirectional OS Push & Question History

@@ -176,8 +176,18 @@ class AttendanceService {
     // Auto-enroll the student in the course (First-Lecture QR scan or direct join)
     this.enrollStudent(session.course_id, studentId);
 
-    const lat = studentLat !== undefined && studentLat !== null ? Number(studentLat) : session.lecturer_lat;
-    const lng = studentLng !== undefined && studentLng !== null ? Number(studentLng) : session.lecturer_lng;
+    const lat = Number(studentLat);
+    const lng = Number(studentLng);
+    if (
+      studentLat === undefined ||
+      studentLat === null ||
+      studentLng === undefined ||
+      studentLng === null ||
+      !Number.isFinite(lat) ||
+      !Number.isFinite(lng)
+    ) {
+      throw new Error('נדרש מיקום GPS תקין של המכשיר כדי לאמת נוכחות (Real GPS coordinates are required).');
+    }
 
     const distanceMeters = this.calculateHaversineDistance(
       session.lecturer_lat,

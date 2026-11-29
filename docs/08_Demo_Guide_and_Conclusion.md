@@ -23,8 +23,9 @@ This step-by-step script is designed for presenting **LiveClass AI** live in cla
 1. **First-Lecture QR Scan**: Open the student view on a smartphone (or a second browser window), scan/click the session link.
    - Point out that the student is **automatically enrolled in the course** (so from Lecture #2 onward it appears under **"My Courses"**) and their **GPS distance** (e.g., `12m from lecturer`) is verified via the Haversine formula!
 2. **Phone-to-PC AI Classroom Photo Audit**:
-   - On your smartphone (signed in as an `ADMIN` account), tap **"Snap / Upload Classroom Photo"** and select one of the classroom photos (or snap a live photo).
-   - Watch the **Lecturer's Laptop Screen (Projector)** update automatically via Socket.IO with the **AI Person Headcount** (bounding boxes drawn around detected people) and a **Red Discrepancy Alert** when `Registered Students > Counted in Photo`!
+   - On your smartphone or laptop (signed in as an `ADMIN` account), tap **"📷 Take / Upload Class Photo"** (or **"🎥 Camera"**) and upload/capture a real classroom photo.
+   - Gemini Vision detects every person's head/face in the high-resolution image, applies the **+10% occlusion compensation balancer**, and updates the **Lecturer's Laptop Screen (Projector)** live via Socket.IO with a **Red Discrepancy Alert** when `Registered Students > Counted in Photo`!
+   - Click the **"🖼️ הצג תמונה (Show Photo)"** toggle button to reveal or hide the compact annotated classroom photo with numbered green bounding boxes (`#1`, `#2`, ...) without cluttering the screen.
 3. **Manual Edit, Student History Filter & CSV Export**:
    - Manually toggle a student's attendance status in the live table.
    - Switch to the **"Attendance History & Filter"** view, filter by a single student across all lectures of the semester, and click **"Export CSV (Excel)"**.

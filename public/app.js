@@ -790,6 +790,61 @@ window.toggleManualStatus = async function (sessionId, studentId, newStatus) {
   await loadAdminCourseData();
 };
 
+function getDeviceGpsPosition(timeoutMs = 10000) {
+  return new Promise((resolve, reject) => {
+    if (!('geolocation' in navigator)) {
+      return reject(
+        new Error('הדפדפן שלך אינו תומך בשירותי מיקום (GPS / Geolocation אינו זמין בדפדפן זה).')
+      );
+    }
+
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        resolve({
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          accuracy: pos.coords.accuracy
+        });
+      },
+      (err) => {
+        if (!window.isSecureContext && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
+          return reject(
+            new Error(
+              'הגישה ל-GPS נחסמה על ידי הדפדפן כי החיבור אינו מאובטח (HTTP). יש לגשת דרך localhost או HTTPS, או לאפשר מיקום בהגדרות הדפדפן.'
+            )
+          );
+        }
+        if (err.code === 1) {
+          // PERMISSION_DENIED
+          return reject(
+            new Error(
+              'הגישה למיקום ה-GPS נחסמה! יש לאשר הרשאת מיקום (Allow Location) בסמל המנעול בשורת הכתובת של הדפדפן ולנסות שוב.'
+            )
+          );
+        }
+        if (err.code === 2) {
+          // POSITION_UNAVAILABLE
+          return reject(
+            new Error('לא ניתן לקרוא מיקום GPS מהמכשיר כעת. ודא ששירותי המיקום (Location Services) במכשירך מופעלים.')
+          );
+        }
+        if (err.code === 3) {
+          // TIMEOUT
+          return reject(
+            new Error('תם הזמן לקבלת אות GPS מהמכשיר (Timeout). אנא ודא קליטת מיקום ונסה שוב.')
+          );
+        }
+        return reject(new Error(`שגיאה בקבלת מיקום GPS: ${err.message || 'שגיאה לא ידועה'}`));
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: timeoutMs,
+        maximumAge: 0
+      }
+    );
+  });
+}
+
 document.getElementById('btnStartSession').addEventListener('click', async () => {
   if (!state.activeCourseId) {
     document.getElementById('newCourseModal').classList.remove('hidden');
@@ -800,32 +855,54 @@ document.getElementById('btnStartSession').addEventListener('click', async () =>
     `Live Lecture (${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`;
   const maxDistanceMeters = Number(document.getElementById('newSessionRadius').value || 60);
 
-  let lecturerLat = 32.1045;
-  let lecturerLng = 35.2075;
-  if ('geolocation' in navigator) {
-    try {
-      const pos = await new Promise((resolve, reject) =>
-        navigator.geolocation.getCurrentPosition(resolve, reject, { timeout: 2500 })
-      );
-      lecturerLat = pos.coords.latitude;
-      lecturerLng = pos.coords.longitude;
-    } catch {
-      // Fallback to default Ariel University classroom coordinates
+  const startBtn = document.getElementById('btnStartSession');
+  const gpsErrorBox = document.getElementById('adminGpsErrorBanner');
+  if (gpsErrorBox) gpsErrorBox.classList.add('hidden');
+
+  const prevBtnText = startBtn.textContent;
+  startBtn.disabled = true;
+  startBtn.textContent = '📡 מאתר מיקום GPS...';
+
+  let lecturerGps;
+  try {
+    lecturerGps = await getDeviceGpsPosition(10000);
+  } catch (gpsErr) {
+    startBtn.disabled = false;
+    startBtn.textContent = prevBtnText;
+    if (gpsErrorBox) {
+      gpsErrorBox.innerHTML = `🚨 <strong>חסימת GPS בפתיחת שיעור:</strong> ${gpsErr.message}`;
+      gpsErrorBox.classList.remove('hidden');
+    } else {
+      alert(`🚨 חסימת GPS: ${gpsErr.message}`);
     }
+    return;
   }
 
-  await fetch('/api/sessions/start', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      courseId: state.activeCourseId,
-      title,
-      lecturerLat,
-      lecturerLng,
-      maxDistanceMeters
-    })
-  });
-  await loadAdminCourseData();
+  try {
+    const res = await fetch('/api/sessions/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        courseId: state.activeCourseId,
+        title,
+        lecturerLat: lecturerGps.lat,
+        lecturerLng: lecturerGps.lng,
+        maxDistanceMeters
+      })
+    });
+    const data = await res.json();
+    if (!res.ok || data.error) {
+      if (gpsErrorBox) {
+        gpsErrorBox.innerHTML = `🚨 <strong>שגיאה בפתיחת שיעור:</strong> ${data.error || 'Failed to start session'}`;
+        gpsErrorBox.classList.remove('hidden');
+      }
+      return;
+    }
+    await loadAdminCourseData();
+  } finally {
+    startBtn.disabled = false;
+    startBtn.textContent = prevBtnText;
+  }
 });
 
 document.getElementById('btnEndSession').addEventListener('click', async () => {
@@ -941,48 +1018,54 @@ function isDuplicateFaceDetection(a, b) {
   return false;
 }
 
-function isPerspectiveConsistentFaceSize(faceBox, imgW, imgH) {
+function isPerspectiveConsistentFaceSize(faceBox, imgW, imgH, isFullFramePass = false) {
   const cyRatio = (faceBox.y + faceBox.h / 2) / imgH;
-  // Ignore ceiling area (top 38% of lecture hall photo)
-  if (cyRatio < 0.38) return false;
 
-  // Perspective scale: a face at y=0.45 (back row) is roughly 10-28px on a 1024px image,
-  // while a face at y=0.75 (front row) is roughly 28-85px.
+  const aspect = faceBox.w / Math.max(1, faceBox.h);
+  if (aspect < 0.48 || aspect > 1.45) return false;
+
+  // On the full-frame (1.0x) pass, allow large close-up/selfie faces (up to 65% of image height) anywhere below the ceiling
+  if (isFullFramePass) {
+    if (cyRatio < 0.22) return false;
+    if (faceBox.w >= imgW * 0.008 && faceBox.w <= imgW * 0.55 && faceBox.h >= imgH * 0.01 && faceBox.h <= imgH * 0.68) {
+      return true;
+    }
+  }
+
+  // For zoomed tiles (1.45x / 2.0x), enforce strict perspective sizing so background desks/chairs aren't mistaken for faces
+  if (cyRatio < 0.35) return false;
   const depthFactor = Math.max(0.12, Math.min(1.0, (cyRatio - 0.35) / 0.55));
   const minAllowedW = imgW * (0.007 + 0.013 * Math.max(0, depthFactor - 0.35));
-  const maxAllowedW = imgW * (0.025 + 0.065 * depthFactor);
+  const maxAllowedW = imgW * (0.025 + 0.095 * depthFactor);
   const minAllowedH = imgH * (0.009 + 0.016 * Math.max(0, depthFactor - 0.35));
-  const maxAllowedH = imgH * (0.036 + 0.095 * depthFactor);
+  const maxAllowedH = imgH * (0.036 + 0.14 * depthFactor);
 
   if (faceBox.w < minAllowedW || faceBox.w > maxAllowedW) return false;
   if (faceBox.h < minAllowedH || faceBox.h > maxAllowedH) return false;
 
-  const aspect = faceBox.w / Math.max(1, faceBox.h);
-  if (aspect < 0.52 || aspect > 1.38) return false;
-
   return true;
 }
 
-function isPerspectiveConsistentPersonBox(personBox, imgW, imgH) {
+function isPerspectiveConsistentPersonBox(personBox, imgW, imgH, isFullFramePass = false) {
   const cyRatio = (personBox.y + personBox.h / 2) / imgH;
   const topRatio = personBox.y / imgH;
-  if (topRatio < 0.34 || cyRatio < 0.38) return false;
+  if (topRatio < 0.20 || cyRatio < 0.28) return false;
 
-  // Reject giant room-spanning boxes or tiny noise
-  if (personBox.w > imgW * 0.22 || personBox.h > imgH * 0.42) return false;
-  if (personBox.w * personBox.h > imgW * imgH * 0.065) return false;
+  // Reject giant room-spanning boxes (>65% of image area), while allowing close-up foreground people on the full-frame pass
+  const maxWFactor = isFullFramePass ? 0.65 : 0.24;
+  const maxHFactor = isFullFramePass ? 0.78 : 0.45;
+  const maxAreaFactor = isFullFramePass ? 0.42 : 0.075;
+  if (personBox.w > imgW * maxWFactor || personBox.h > imgH * maxHFactor) return false;
+  if (personBox.w * personBox.h > imgW * imgH * maxAreaFactor) return false;
 
   const depthFactor = Math.max(0.12, Math.min(1.0, (cyRatio - 0.35) / 0.55));
   const minW = imgW * (0.016 + 0.03 * Math.max(0, depthFactor - 0.3));
-  const maxW = imgW * (0.06 + 0.16 * depthFactor);
   const minH = imgH * (0.024 + 0.04 * Math.max(0, depthFactor - 0.3));
-  const maxH = imgH * (0.09 + 0.28 * depthFactor);
 
-  if (personBox.w < minW || personBox.w > maxW) return false;
-  if (personBox.h < minH || personBox.h > maxH) return false;
+  if (personBox.w < minW || personBox.h < minH) return false;
 
   const aspect = personBox.w / Math.max(1, personBox.h);
-  if (aspect < 0.35 || aspect > 1.65) return false;
+  if (aspect < 0.35 || aspect > 1.75) return false;
 
   return true;
 }
@@ -1131,7 +1214,7 @@ async function runCocoPersonDetectionOnCanvas(canvas) {
       const gh = f.h * invScale;
       const box = { x: gx, y: gy, w: gw, h: gh, score: f.score, kind: 'face' };
 
-      if (!isPerspectiveConsistentFaceSize(box, W, H)) continue;
+      if (!isPerspectiveConsistentFaceSize(box, W, H, patch.scale === 1)) continue;
       rawFaces.push(box);
     }
 
@@ -1151,7 +1234,7 @@ async function runCocoPersonDetectionOnCanvas(canvas) {
         const gh = p.h * invScale;
         const pBox = { x: gx, y: gy, w: gw, h: gh, score: p.score, kind: 'person' };
 
-        if (!isPerspectiveConsistentPersonBox(pBox, W, H)) continue;
+        if (!isPerspectiveConsistentPersonBox(pBox, W, H, patch.scale === 1)) continue;
         rawPersons.push(pBox);
       }
     }
@@ -1231,7 +1314,7 @@ async function runCocoPersonDetectionOnCanvas(canvas) {
       const headY = pBox.y + pBox.h * 0.04;
       const headBox = { x: headX, y: headY, w: headW, h: headH, score: pBox.score, kind: 'upper-body' };
 
-      if (!isPerspectiveConsistentFaceSize(headBox, W, H)) continue;
+      if (!isPerspectiveConsistentFaceSize(headBox, W, H, true)) continue;
       const isDup = finalDetections.some((existing) => isDuplicateFaceDetection(headBox, existing));
       if (!isDup) {
         finalDetections.push(headBox);
@@ -1276,6 +1359,111 @@ async function runCocoPersonDetectionOnCanvas(canvas) {
   return Number(document.getElementById('manualPhotoCountInput').value || 0);
 }
 
+function drawDetectionBoxesOnCanvas(canvas, boxes) {
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width;
+  const H = canvas.height;
+  const lineWidth = Math.max(2, Math.round(W / 420));
+  const fontSize = Math.max(11, Math.round(W / 85));
+  const badgeH = fontSize + 6;
+
+  boxes.forEach((d, idx) => {
+    const x = Math.round(d.x);
+    const y = Math.round(d.y);
+    const w = Math.round(d.w);
+    const h = Math.round(d.h);
+
+    ctx.strokeStyle = '#22c55e';
+    ctx.lineWidth = lineWidth;
+    ctx.strokeRect(x, y, w, h);
+
+    const label = `#${idx + 1}`;
+    ctx.font = `bold ${fontSize}px monospace`;
+    const badgeW = Math.max(ctx.measureText(label).width + 8, 28);
+    const badgeY = Math.max(0, y - badgeH);
+
+    ctx.fillStyle = '#22c55e';
+    ctx.fillRect(x, badgeY, badgeW, badgeH);
+    ctx.fillStyle = '#052e16';
+    ctx.fillText(label, x + 4, badgeY + fontSize);
+  });
+}
+
+/**
+ * Primary classroom photo analysis pipeline:
+ * 1. Sends the clean, high-resolution classroom image to the server so Google Gemini Vision detects
+ *    every student (front, middle, and far back rows) and returns normalized [ymin, xmin, ymax, xmax] head boxes.
+ * 2. Draws the numbered bounding boxes on the canvas and syncs the annotated image back to the session.
+ * 3. Automatically falls back to the local dual-model (Face-API + COCO-SSD) browser detector if Gemini is offline.
+ */
+async function analyzeAndSyncClassroomPhoto(canvas) {
+  if (!state.activeSession) return alert('Start a session first.');
+
+  const W = canvas.width;
+  const H = canvas.height;
+  const rawPhotoDataUrl = canvas.toDataURL('image/jpeg', 0.92);
+
+  const kpiPhotoEl = document.getElementById('kpiPhotoCount');
+  const kpiStatusEl = document.getElementById('kpiAuditStatus');
+  if (kpiPhotoEl) kpiPhotoEl.textContent = '⏳';
+  if (kpiStatusEl) {
+    kpiStatusEl.textContent = '🤖 Gemini Scanning...';
+    kpiStatusEl.className = 'kpi-value kpi-status';
+  }
+
+  try {
+    const res = await fetch(`/api/sessions/${state.activeSession.id}/photo-audit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rawPhotoDataUrl })
+    });
+    const data = await res.json();
+
+    if (res.ok && Array.isArray(data.boxes) && data.boxes.length > 0) {
+      // Convert Gemini normalized 0..1000 [ymin, xmin, ymax, xmax] coordinates to canvas pixels
+      const pixelBoxes = data.boxes.map(([ymin, xmin, ymax, xmax]) => ({
+        x: (xmin / 1000) * W,
+        y: (ymin / 1000) * H,
+        w: ((xmax - xmin) / 1000) * W,
+        h: ((ymax - ymin) / 1000) * H
+      }));
+
+      // Sort top-to-bottom, left-to-right for natural classroom row numbering
+      pixelBoxes.sort((a, b) => {
+        const rowDiff = Math.abs(a.y - b.y);
+        if (rowDiff > H * 0.04) return a.y - b.y;
+        return a.x - b.x;
+      });
+
+      drawDetectionBoxesOnCanvas(canvas, pixelBoxes);
+
+      // Apply +10% compensation balancer to account for occluded/missed students in large lecture halls
+      const rawDetected = pixelBoxes.length;
+      const compensatedCount =
+        typeof data.headcount === 'number' && data.headcount >= rawDetected
+          ? data.headcount
+          : Math.round(rawDetected * 1.1);
+
+      // Save the annotated image (with green numbered boxes) and the +10% compensated headcount to the server session
+      const annotatedDataUrl = canvas.toDataURL('image/jpeg', 0.92);
+      document.getElementById('manualPhotoCountInput').value = compensatedCount;
+      await fetch(`/api/sessions/${state.activeSession.id}/photo-audit`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ photoDataUrl: annotatedDataUrl, detectedCount: compensatedCount })
+      });
+      return;
+    }
+  } catch (err) {
+    console.warn('Gemini Vision photo detection fallback to local models:', err);
+  }
+
+  // Fallback to local dual-model (Face-API + COCO-SSD) browser detector if Gemini did not return boxes (+10% balancer)
+  const localRawCount = await runCocoPersonDetectionOnCanvas(canvas);
+  const localCompensatedCount = Math.round(localRawCount * 1.1);
+  await syncCanvasPhotoAuditToServer(localCompensatedCount, true);
+}
+
 async function syncCanvasPhotoAuditToServer(detectedCount, includeCanvasImage = true) {
   if (!state.activeSession) return alert('Start a session first.');
   let photoDataUrl = null;
@@ -1309,8 +1497,7 @@ document.getElementById('classroomPhotoInput').addEventListener('change', (e) =>
       state.hasUploadedPhoto = true;
       state.isPhotoPreviewOpen = false;
       updatePhotoPreviewVisibility();
-      const count = await runCocoPersonDetectionOnCanvas(canvas);
-      await syncCanvasPhotoAuditToServer(count, true);
+      await analyzeAndSyncClassroomPhoto(canvas);
     };
     img.src = ev.target.result;
   };
@@ -1359,8 +1546,7 @@ document.getElementById('btnCaptureWebcamFrame').addEventListener('click', async
   state.hasUploadedPhoto = true;
   state.isPhotoPreviewOpen = false;
   updatePhotoPreviewVisibility();
-  const count = await runCocoPersonDetectionOnCanvas(canvas);
-  await syncCanvasPhotoAuditToServer(count, true);
+  await analyzeAndSyncClassroomPhoto(canvas);
 });
 
 // --- 4.3 Attendance History & Per-Student Filter Across All Lectures ---
@@ -2558,48 +2744,66 @@ function renderStudentSessionCheckIn(session) {
 }
 
 async function performStudentCheckIn(qrTokenOverride = null) {
-  const simulateFar = document.getElementById('simulateFarGpsCheckbox')?.checked;
-  let studentLat = state.activeSession?.lecturer_lat || 32.1045;
-  let studentLng = state.activeSession?.lecturer_lng || 35.2075;
+  const resBox = document.getElementById('studentCheckInResult');
+  const btn = document.getElementById('btnStudentCheckIn');
+  resBox.classList.remove('hidden');
+  resBox.className = 'alert alert-info mt-12';
+  resBox.innerHTML = '📡 <strong>מאתר מיקום GPS אמיתי מהמכשיר...</strong> אנא אשר גישה למיקום בדפדפן אם תתבקש.';
 
-  if (simulateFar) {
-    // Shift latitude by ~260 meters outside classroom geofence
-    studentLat += 0.0024;
-  } else {
-    // Inside classroom (~9m from lecturer)
-    studentLat += 0.00007;
-    studentLng += 0.00005;
+  const prevBtnText = btn ? btn.textContent : '';
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '📡 קורא מיקום GPS...';
   }
 
-  const res = await fetch('/api/attendance/checkin', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      qrToken: qrTokenOverride,
-      courseId: state.activeCourseId,
-      sessionId: state.activeSession?.id,
-      studentId: state.user.id,
-      studentLat,
-      studentLng
-    })
-  });
-  const data = await res.json();
-  const resBox = document.getElementById('studentCheckInResult');
-  resBox.classList.remove('hidden');
-
-  if (data.error) {
+  let studentGps;
+  try {
+    studentGps = await getDeviceGpsPosition(10000);
+  } catch (gpsErr) {
+    if (btn) {
+      btn.disabled = !state.activeSession || !state.activeSession.is_active;
+      btn.textContent = prevBtnText;
+    }
     resBox.className = 'alert alert-danger mt-12';
-    resBox.textContent = `❌ ${data.error}`;
+    resBox.innerHTML = `🚨 <strong>אימות ה-GPS נכשל:</strong> ${gpsErr.message}`;
     return;
   }
 
-  const c = data.checkIn;
-  if (c.verified) {
-    resBox.className = 'alert alert-success mt-12';
-    resBox.innerHTML = `✅ <strong>Attendance Verified & Enrolled!</strong> Dual-factor check passed: GPS distance to lecturer is <strong>${c.distance_meters}m</strong> (within ${c.max_distance_meters}m classroom limit).`;
-  } else {
-    resBox.className = 'alert alert-danger mt-12';
-    resBox.innerHTML = `🚨 <strong>GPS Proximity Failed (${c.status})!</strong> Your measured distance is <strong>${c.distance_meters}m</strong> from the lecturer (max allowed: ${c.max_distance_meters}m).`;
+  try {
+    const res = await fetch('/api/attendance/checkin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        qrToken: qrTokenOverride,
+        courseId: state.activeCourseId,
+        sessionId: state.activeSession?.id,
+        studentId: state.user.id,
+        studentLat: studentGps.lat,
+        studentLng: studentGps.lng
+      })
+    });
+    const data = await res.json();
+
+    if (data.error) {
+      resBox.className = 'alert alert-danger mt-12';
+      resBox.textContent = `❌ ${data.error}`;
+      return;
+    }
+
+    const c = data.checkIn;
+    const coordsText = `(${studentGps.lat.toFixed(5)}, ${studentGps.lng.toFixed(5)})`;
+    if (c.verified) {
+      resBox.className = 'alert alert-success mt-12';
+      resBox.innerHTML = `✅ <strong>הנוכחות אומתה בהצלחה (QR + GPS)!</strong> מרחק ה-GPS שנמדד מהמרצה הוא <strong>${c.distance_meters}m</strong> (בתוך טווח הכיתה המותר: ${c.max_distance_meters}m) • נ.צ: ${coordsText}.`;
+    } else {
+      resBox.className = 'alert alert-danger mt-12';
+      resBox.innerHTML = `🚨 <strong>אימות קרבת GPS נכשל (${c.status})!</strong> המרחק שלך מהמרצה הוא <strong>${c.distance_meters}m</strong> (טווח מקסימלי מותר: ${c.max_distance_meters}m) • נ.צ: ${coordsText}.`;
+    }
+  } finally {
+    if (btn) {
+      btn.disabled = !state.activeSession || !state.activeSession.is_active;
+      btn.textContent = prevBtnText;
+    }
   }
 }
 

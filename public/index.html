@@ -210,6 +210,7 @@
 
       <!-- TAB 1: ATTENDANCE -->
       <section id="admin-attendance" class="tab-panel active">
+        <div id="adminGpsErrorBanner" class="alert alert-danger hidden"></div>
         <div id="fraudAlertBanner" class="alert alert-danger hidden">
           <div class="alert-title">🚨 Too Many Students Registered!</div>
           <div id="fraudAlertText"></div>
@@ -530,12 +531,8 @@
           </div>
           <p id="studentSessionInfo" class="card-desc"></p>
           <button id="btnStudentCheckIn" class="btn btn-primary btn-lg btn-block">
-            ✅ Confirm My Attendance (QR + GPS)
+            ✅ Confirm My Attendance (QR + Real GPS)
           </button>
-          <label class="checkbox-label mt-12">
-            <input type="checkbox" id="simulateFarGpsCheckbox" />
-            <span>Simulate being outside classroom (GPS far away)</span>
-          </label>
           <div id="studentCheckInResult" class="alert hidden mt-12"></div>
         </div>
       </section>

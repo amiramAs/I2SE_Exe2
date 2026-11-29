@@ -76,7 +76,8 @@ classDiagram
     class LLMService {
         -string apiKey
         +constructor(apiKey: string)
-        +generateLectureSummary(transcript: string, liveQuestions: Question[], title: string) string
+        +generateLectureSummary(params: SummaryRequest) LectureSummary
+        +detectPeopleInClassroomPhoto(imageBase64: string, clientDetectedCount: number) PhotoDetectionResult
         +countPeopleInClassroomPhoto(imageBase64: string, clientDetectedCount: number) number
         +reviewAndCompareHomework(targetSubmission: Submission, peerSubmissions: Submission[], assignment: Assignment) HomeworkLLMFeedback
     }
@@ -138,13 +139,13 @@ sequenceDiagram
     Server-->>Student: 200 OK (Checked In & Enrolled)
     Server-->>LecturerPC: Socket.IO emit("attendance:updated", {registeredCount: 25})
 
-    Note over LecturerPhone,LecturerPC: Lecturer snaps classroom photo from phone (logged in as ADMIN)
-    LecturerPhone->>Server: POST /api/sessions/:id/photo-audit (photo + clientCount)
-    Server->>LLM: countPeopleInClassroomPhoto(photo, clientCount)
-    LLM-->>Server: photoHeadcount = 18
-    Server->>AttSvc: updatePhotoHeadcount(sessionId, 18, photoDataUrl)
-    AttSvc-->>Server: {registeredCount: 25, photoHeadcount: 18, fraudAlert: true}
-    Server-->>LecturerPC: Socket.IO emit("photo:audited", {alert: "25 Registered vs 18 in Photo!"})
+    Note over LecturerPhone,LecturerPC: Lecturer snaps/uploads real classroom photo (high-res, hidden behind "Show Photo" toggle)
+    LecturerPhone->>Server: POST /api/sessions/:id/photo-audit {rawPhotoDataUrl}
+    Server->>LLM: detectPeopleInClassroomPhoto(rawPhotoDataUrl)
+    LLM-->>Server: {boxes: [[ymin,xmin,ymax,xmax], ...], rawCount: 36, count: 40 (+10% balancer)}
+    Server->>AttSvc: updatePhotoHeadcount(sessionId, 40, annotatedPhotoDataUrl)
+    AttSvc-->>Server: {registeredCount: 45, photoHeadcount: 40, fraudAlert: true}
+    Server-->>LecturerPC: Socket.IO emit("photo:audited", {alert: "45 Registered vs 40 in Photo!"})
     LecturerPC->>Server: PATCH /api/attendance/manual (Lecturer manually edits roster)
 ```
 

@@ -126,6 +126,16 @@ describe('LiveClass AI — End-to-End Software Components & OOP Classes Verifica
     assert.equal(checkIn2.checkIn.verified, false);
     assert.equal(checkIn2.checkIn.status, 'OUT_OF_RANGE');
     assert.ok(checkIn2.checkIn.distance_meters > 60);
+
+    // Missing or blocked GPS coordinates must throw an error (no mock fallback)
+    assert.throws(
+      () =>
+        attendanceService.checkInStudent({
+          qrToken: session1.qr_token,
+          studentId: student2.id
+        }),
+      /GPS/
+    );
   });
 
   test('TC-ATT-04..05: AttendanceService detects Mobile Admin Photo Headcount discrepancy, supports manual edit, student history filter, and CSV export', () => {

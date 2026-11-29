@@ -7,9 +7,9 @@ class LLMService {
 
   /**
    * Calls Google Gemini REST API if GEMINI_API_KEY is configured; otherwise returns null so caller uses deterministic analytical engine.
-   * Supports text prompts, image base64, and audio/video media base64 with automatic model fallback and timeout protection.
+   * Supports text prompts, image base64, audio/video media base64, and optional generationConfig (e.g. JSON mode).
    */
-  async _callGemini(promptText, imageBase64 = null, mediaAttachment = null) {
+  async _callGemini(promptText, imageBase64 = null, mediaAttachment = null, generationConfig = null) {
     if (!this.apiKey) {
       this.lastProvider = 'local-fallback';
       return null;
@@ -43,19 +43,20 @@ class LLMService {
     ];
 
     const hasMediaPayload = Boolean(mediaAttachment && mediaAttachment.data);
-    const timeoutMs = hasMediaPayload ? 120000 : 25000;
+    const timeoutMs = hasMediaPayload ? 120000 : 28000;
 
     for (const model of candidateModels) {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
       try {
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${this.apiKey}`;
+        const payload = { contents: [{ parts }] };
+        if (generationConfig) payload.generationConfig = generationConfig;
+
         const resp = await fetch(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ parts }]
-          }),
+          body: JSON.stringify(payload),
           signal: controller.signal
         });
         clearTimeout(timeoutId);
@@ -76,26 +77,118 @@ class LLMService {
   }
 
   /**
-   * Counts people in a classroom photo (sent from Lecturer's Mobile Admin Camera or PC).
-   * Uses client-side TensorFlow.js coco-ssd count if provided, or Gemini Vision, or deterministic image heuristic.
+   * Detects and counts every person/student in a classroom photo using Google Gemini Vision.
+   * Returns { count, boxes, provider } where boxes is an array of normalized [ymin, xmin, ymax, xmax] (0..1000)
+   * around each student's head/face so the browser can draw accurate bounding boxes.
+   * Falls back to clientDetectedCount if Gemini API key is missing or unreachable.
    */
-  async countPeopleInClassroomPhoto(imageBase64, clientDetectedCount = null) {
-    if (clientDetectedCount !== null && clientDetectedCount !== undefined && !Number.isNaN(Number(clientDetectedCount))) {
-      return Number(clientDetectedCount);
-    }
+  async detectPeopleInClassroomPhoto(imageBase64, clientDetectedCount = null) {
+    if (imageBase64 && this.apiKey && imageBase64.length > 200) {
+      const prompt = [
+        'Detect every single person visible in this photograph, including people very close to the camera (foreground/selfie), as well as people in the middle and far background.',
+        'For each unique person, return a tight bounding box around their head/face in normalized coordinates [ymin, xmin, ymax, xmax] scaled from 0 to 1000.',
+        'Do not double-count any person and do not include empty chairs, bags, or laptops.',
+        'Return ONLY a JSON object with the key "boxes" containing the array of [ymin, xmin, ymax, xmax] integer arrays.'
+      ].join(' ');
 
-    if (imageBase64 && this.apiKey) {
       const geminiReply = await this._callGemini(
-        'Count the exact number of people/students visible in this classroom photograph. Reply with ONLY a single integer.',
-        imageBase64
+        prompt,
+        imageBase64,
+        null,
+        { responseMimeType: 'application/json', temperature: 0.1 }
       );
+
       if (geminiReply) {
-        const parsed = parseInt(geminiReply.trim(), 10);
-        if (!Number.isNaN(parsed) && parsed >= 0) return parsed;
+        try {
+          const cleaned = geminiReply.replace(/```json|```/g, '').trim();
+          const parsed = JSON.parse(cleaned);
+          if (Array.isArray(parsed.boxes) && parsed.boxes.length > 0) {
+            const validBoxes = parsed.boxes
+              .filter(
+                (b) =>
+                  Array.isArray(b) &&
+                  b.length === 4 &&
+                  b.every((v) => typeof v === 'number' && !Number.isNaN(v)) &&
+                  b[2] > b[0] &&
+                  b[3] > b[1] &&
+                  b[2] - b[0] <= 800 &&
+                  b[3] - b[1] <= 800 &&
+                  (b[2] - b[0]) * (b[3] - b[1]) <= 450000
+              )
+              .map(([ymin, xmin, ymax, xmax]) => [
+                Math.max(0, Math.min(1000, Math.round(ymin))),
+                Math.max(0, Math.min(1000, Math.round(xmin))),
+                Math.max(0, Math.min(1000, Math.round(ymax))),
+                Math.max(0, Math.min(1000, Math.round(xmax)))
+              ]);
+
+            // Deduplicate overlapping boxes returned by the model
+            const dedupedBoxes = [];
+            for (const box of validBoxes) {
+              const [y1, x1, y2, x2] = box;
+              const cx = (x1 + x2) / 2;
+              const cy = (y1 + y2) / 2;
+              const w = x2 - x1;
+              const h = y2 - y1;
+              const isDup = dedupedBoxes.some(([ky1, kx1, ky2, kx2]) => {
+                const kcx = (kx1 + kx2) / 2;
+                const kcy = (ky1 + ky2) / 2;
+                const kw = kx2 - kx1;
+                const kh = ky2 - ky1;
+                const distX = Math.abs(cx - kcx);
+                const distY = Math.abs(cy - kcy);
+                const minW = Math.min(w, kw);
+                const minH = Math.min(h, kh);
+                return distX < minW * 0.55 && distY < minH * 0.55;
+              });
+              if (!isDup) dedupedBoxes.push(box);
+            }
+
+            if (dedupedBoxes.length > 0) {
+              const rawCount = dedupedBoxes.length;
+              const compensatedCount = Math.round(rawCount * 1.1);
+              return {
+                count: compensatedCount,
+                rawCount,
+                boxes: dedupedBoxes,
+                provider: this.lastProvider || 'google-gemini'
+              };
+            }
+          }
+        } catch {
+          // If JSON parsing fails, try extracting an integer count fallback
+          const intMatch = geminiReply.match(/\b(\d{1,3})\b/);
+          if (intMatch) {
+            const rawCount = parseInt(intMatch[1], 10);
+            const compensatedCount = Math.round(rawCount * 1.1);
+            return {
+              count: compensatedCount,
+              rawCount,
+              boxes: [],
+              provider: this.lastProvider || 'google-gemini'
+            };
+          }
+        }
       }
     }
 
-    return 4;
+    if (clientDetectedCount !== null && clientDetectedCount !== undefined && !Number.isNaN(Number(clientDetectedCount))) {
+      return {
+        count: Number(clientDetectedCount),
+        boxes: [],
+        provider: 'local-browser-detector'
+      };
+    }
+
+    return { count: 4, boxes: [], provider: 'local-fallback' };
+  }
+
+  /**
+   * Backwards-compatible wrapper that returns the integer headcount.
+   */
+  async countPeopleInClassroomPhoto(imageBase64, clientDetectedCount = null) {
+    const result = await this.detectPeopleInClassroomPhoto(imageBase64, clientDetectedCount);
+    return result.count;
   }
 
   /**

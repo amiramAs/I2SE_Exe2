@@ -212,11 +212,25 @@ function createApp(dbPath) {
   app.post('/api/sessions/start', async (req, res) => {
     try {
       const { courseId, title, lecturerLat, lecturerLng, maxDistanceMeters } = req.body;
+      const lat = Number(lecturerLat);
+      const lng = Number(lecturerLng);
+      if (
+        lecturerLat === undefined ||
+        lecturerLat === null ||
+        lecturerLng === undefined ||
+        lecturerLng === null ||
+        !Number.isFinite(lat) ||
+        !Number.isFinite(lng)
+      ) {
+        return res.status(400).json({
+          error: 'נדרש מיקום GPS אמיתי של המרצה כדי לפתוח שיעור (Lecturer GPS location is required).'
+        });
+      }
       const session = attendanceService.startSession(
         Number(courseId),
         title,
-        Number(lecturerLat || 32.1045),
-        Number(lecturerLng || 35.2075),
+        lat,
+        lng,
         Number(maxDistanceMeters || 60)
       );
 
@@ -273,12 +287,30 @@ function createApp(dbPath) {
     }
   });
 
-  // Phone-to-PC Admin Classroom Photo Upload & Headcount Sync
+  // Phone-to-PC Admin Classroom Photo Upload & Headcount Sync (with Gemini Vision Bounding-Box Detection)
   app.post('/api/sessions/:id/photo-audit', async (req, res) => {
     try {
       const sessionId = Number(req.params.id);
-      const { photoDataUrl, detectedCount } = req.body;
-      const headcount = await llmService.countPeopleInClassroomPhoto(photoDataUrl, detectedCount);
+      const { photoDataUrl, detectedCount, rawPhotoDataUrl } = req.body;
+
+      // If a raw (unannotated) classroom photo was uploaded, ask Gemini Vision to detect all students & return boxes
+      if (rawPhotoDataUrl) {
+        const detection = await llmService.detectPeopleInClassroomPhoto(rawPhotoDataUrl, detectedCount);
+        const updatedSession = attendanceService.updatePhotoHeadcount(sessionId, detection.count, rawPhotoDataUrl);
+        io.emit('photo:audited', updatedSession);
+        io.emit('attendance:updated', updatedSession);
+        return res.json({
+          session: updatedSession,
+          headcount: detection.count,
+          boxes: detection.boxes || [],
+          provider: detection.provider
+        });
+      }
+
+      const headcount =
+        detectedCount !== null && detectedCount !== undefined && !Number.isNaN(Number(detectedCount))
+          ? Number(detectedCount)
+          : await llmService.countPeopleInClassroomPhoto(photoDataUrl, detectedCount);
       const updatedSession = attendanceService.updatePhotoHeadcount(sessionId, headcount, photoDataUrl);
 
       // Push live update & fraud alert to Lecturer's Laptop Projector Dashboard!
