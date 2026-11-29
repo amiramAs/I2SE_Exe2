@@ -14,9 +14,18 @@ const state = {
   pendingQrToken: null,
   pendingPollId: null,
   cocoModel: null,
+  faceApiReady: false,
   webcamStream: null,
   speechRecognition: null,
+  mediaRecorder: null,
+  audioStream: null,
+  recordedChunks: [],
+  recordedMediaBase64: null,
+  recordedMediaMimeType: null,
   isRecording: false,
+  isSummarizing: false,
+  isPhotoPreviewOpen: false,
+  hasUploadedPhoto: false,
   currentLiveModalQuestionId: null,
   swRegistration: null,
   unreadStudentReplies: 0
@@ -394,6 +403,8 @@ document.getElementById('btnLogout').addEventListener('click', () => {
   localStorage.removeItem('liveclass_user');
   if (window.google && google.accounts && google.accounts.id) google.accounts.id.disableAutoSelect();
   state.user = null;
+  closeSideNav();
+  document.getElementById('btnToggleSideNav')?.classList.add('hidden');
   document.getElementById('userControls').classList.add('hidden');
   document.getElementById('adminDashboard').classList.add('hidden');
   document.getElementById('studentDashboard').classList.add('hidden');
@@ -427,6 +438,7 @@ async function refreshDashboard() {
 
   document.getElementById('authScreen').classList.add('hidden');
   document.getElementById('userControls').classList.remove('hidden');
+  document.getElementById('btnToggleSideNav')?.classList.remove('hidden');
   document.getElementById('userAvatar').src = state.user.picture;
   document.getElementById('userName').textContent = state.user.name;
 
@@ -508,6 +520,70 @@ document.getElementById('createCourseForm').addEventListener('submit', async (e)
   }
 });
 
+// Side Navigation Helpers (Desktop Collapsible Column + Mobile Drawer)
+function applyUiVariant(variant) {
+  const v = ['a', 'b', 'c'].includes(variant) ? variant : 'a';
+  document.body.setAttribute('data-ui-variant', v);
+  localStorage.setItem('liveclass_ui_variant', v);
+  document.querySelectorAll('.ui-variant-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.uivariant === v);
+  });
+}
+
+applyUiVariant(localStorage.getItem('liveclass_ui_variant') || 'a');
+document.querySelectorAll('.ui-variant-btn').forEach((btn) => {
+  btn.addEventListener('click', () => applyUiVariant(btn.dataset.uivariant));
+});
+
+function isMobileViewport() {
+  return window.matchMedia('(max-width: 860px)').matches;
+}
+
+function openSideNav() {
+  if (isMobileViewport()) {
+    document.querySelectorAll('.sidebar-panel').forEach((panel) => panel.classList.add('open'));
+    const backdrop = document.getElementById('sideNavBackdrop');
+    if (backdrop) {
+      backdrop.classList.remove('hidden');
+      requestAnimationFrame(() => backdrop.classList.add('open'));
+    }
+  } else {
+    document.body.classList.remove('sidebar-collapsed');
+  }
+}
+
+function closeSideNav(fromTabSelect = false) {
+  if (isMobileViewport()) {
+    document.querySelectorAll('.sidebar-panel').forEach((panel) => panel.classList.remove('open'));
+    const backdrop = document.getElementById('sideNavBackdrop');
+    if (backdrop) {
+      backdrop.classList.remove('open');
+      setTimeout(() => {
+        if (!backdrop.classList.contains('open')) backdrop.classList.add('hidden');
+      }, 220);
+    }
+  } else if (!fromTabSelect) {
+    document.body.classList.add('sidebar-collapsed');
+  }
+}
+
+function toggleSideNav() {
+  if (isMobileViewport()) {
+    const isOpen = document.querySelector('.sidebar-panel.open');
+    if (isOpen) closeSideNav();
+    else openSideNav();
+  } else {
+    document.body.classList.toggle('sidebar-collapsed');
+  }
+}
+
+document.getElementById('btnToggleSideNav')?.addEventListener('click', toggleSideNav);
+document.querySelectorAll('[data-close-sidenav]').forEach((btn) => btn.addEventListener('click', () => closeSideNav(false)));
+document.getElementById('sideNavBackdrop')?.addEventListener('click', () => closeSideNav(true));
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && isMobileViewport()) closeSideNav(true);
+});
+
 // Admin Tabs Navigation
 document.querySelectorAll('.tab-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
@@ -515,6 +591,7 @@ document.querySelectorAll('.tab-btn').forEach((btn) => {
     document.querySelectorAll('.tab-panel').forEach((p) => p.classList.remove('active'));
     btn.classList.add('active');
     document.getElementById(btn.dataset.tab).classList.add('active');
+    closeSideNav(true);
   });
 });
 
@@ -533,6 +610,7 @@ document.querySelectorAll('.student-tab-btn').forEach((btn) => {
         badge.classList.add('hidden');
       }
     }
+    closeSideNav(true);
   });
 });
 
@@ -592,8 +670,13 @@ function renderAdminSessionAndPhotoAudit(session) {
     statusBadge.className = 'status-badge closed';
     btnEnd.classList.add('hidden');
     fraudBanner.classList.add('hidden');
-    document.getElementById('liveAttendanceTableBody').innerHTML =
-      '<tr><td colspan="6">Start a session above to collect attendance.</td></tr>';
+    state.hasUploadedPhoto = false;
+    state.isPhotoPreviewOpen = false;
+    updatePhotoPreviewVisibility();
+    const liveTbody = document.getElementById('liveAttendanceTableBody');
+    if (liveTbody) {
+      liveTbody.innerHTML = '<tr><td colspan="6">Start a session above to collect attendance.</td></tr>';
+    }
     return;
   }
 
@@ -640,24 +723,37 @@ function renderAdminSessionAndPhotoAudit(session) {
 
   if (session.photo_headcount !== null && session.photo_headcount !== undefined) {
     document.getElementById('manualPhotoCountInput').value = session.photo_headcount;
+  } else {
+    document.getElementById('manualPhotoCountInput').value = 0;
   }
 
-  // If a photo was pushed from the Lecturer's Mobile Admin Camera, render it on the PC canvas!
+  // Only render a photo if an actual image was uploaded/captured by the Lecturer
   if (session.photo_data_url) {
+    state.hasUploadedPhoto = true;
     const img = new Image();
     img.onload = () => {
       const canvas = document.getElementById('photoAuditCanvas');
+      if (img.naturalWidth && img.naturalHeight) {
+        canvas.width = img.naturalWidth;
+        canvas.height = img.naturalHeight;
+      }
       const ctx = canvas.getContext('2d');
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
     };
     img.src = session.photo_data_url;
   } else {
-    drawSampleClassroomIllustration(session.photo_headcount ?? 4);
+    state.hasUploadedPhoto = false;
+    state.isPhotoPreviewOpen = false;
+    const canvas = document.getElementById('photoAuditCanvas');
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
   }
+  updatePhotoPreviewVisibility();
 
   // Render Live Roster with Manual Toggle buttons
   const tbody = document.getElementById('liveAttendanceTableBody');
+  if (!tbody) return;
   tbody.innerHTML = '';
   const recordMap = new Map();
   (session.attendance_records || []).forEach((r) => recordMap.set(r.student_id, r));
@@ -739,76 +835,454 @@ document.getElementById('btnEndSession').addEventListener('click', async () => {
 });
 
 // --- 4.2 Mobile Admin Classroom Photo AI Person Counter (TensorFlow.js coco-ssd + Server Sync) ---
-function drawSampleClassroomIllustration(count = 4) {
-  const canvas = document.getElementById('photoAuditCanvas');
-  const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#0f172a';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
+function updatePhotoPreviewVisibility() {
+  const wrap = document.getElementById('photoPreviewWrap');
+  const btn = document.getElementById('btnTogglePhotoPreview');
+  if (!wrap || !btn) return;
 
-  ctx.fillStyle = '#334155';
-  ctx.fillRect(20, 20, canvas.width - 40, 45);
-  ctx.fillStyle = '#e2e8f0';
-  ctx.font = 'bold 14px sans-serif';
-  ctx.fillText('CLASSROOM CAMERA AUDIT VIEW — AI PERSON DETECTION', 40, 48);
+  if (!state.hasUploadedPhoto) {
+    btn.classList.add('hidden');
+    wrap.classList.add('hidden');
+    return;
+  }
 
-  const positions = [
-    [60, 120], [180, 125], [300, 118], [420, 122],
-    [90, 205], [230, 205], [370, 205]
-  ];
+  btn.classList.remove('hidden');
+  wrap.classList.toggle('hidden', !state.isPhotoPreviewOpen);
+  btn.textContent = state.isPhotoPreviewOpen
+    ? 'Hide Photo'
+    : 'Show Photo';
+}
 
-  for (let i = 0; i < Math.min(count, positions.length); i++) {
-    const [x, y] = positions[i];
-    // Draw student silhouette
-    ctx.fillStyle = '#64748b';
-    ctx.beginPath();
-    ctx.arc(x + 30, y + 22, 16, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillRect(x + 8, y + 42, 44, 34);
+document.getElementById('btnTogglePhotoPreview')?.addEventListener('click', () => {
+  state.isPhotoPreviewOpen = !state.isPhotoPreviewOpen;
+  updatePhotoPreviewVisibility();
+});
 
-    // Draw AI Bounding Box
-    ctx.strokeStyle = '#22c55e';
-    ctx.lineWidth = 2.5;
-    ctx.strokeRect(x, y, 60, 82);
-    ctx.fillStyle = '#22c55e';
-    ctx.fillRect(x, y - 18, 60, 18);
-    ctx.fillStyle = '#052e16';
-    ctx.font = 'bold 11px monospace';
-    ctx.fillText(`person #${i + 1}`, x + 3, y - 5);
+const FACE_API_MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.14/model';
+const MAX_PHOTO_DIMENSION = 1600;
+
+function fitImageDimensions(srcW, srcH, maxDim = MAX_PHOTO_DIMENSION) {
+  if (!srcW || !srcH) return { width: 1280, height: 960 };
+  const largest = Math.max(srcW, srcH);
+  if (largest <= maxDim) return { width: srcW, height: srcH };
+  const scale = maxDim / largest;
+  return {
+    width: Math.round(srcW * scale),
+    height: Math.round(srcH * scale)
+  };
+}
+
+async function ensureDetectionModelsLoaded() {
+  if (!state.faceApiReady && window.faceapi) {
+    try {
+      await window.faceapi.nets.ssdMobilenetv1.loadFromUri(FACE_API_MODEL_URL);
+      state.faceApiReady = true;
+    } catch (e) {
+      console.warn('Face-API model load warning:', e);
+    }
+  }
+  if (!state.cocoModel && window.cocoSsd) {
+    try {
+      state.cocoModel = await cocoSsd.load({ base: 'mobilenet_v2' });
+    } catch {
+      try {
+        state.cocoModel = await cocoSsd.load();
+      } catch (e) {
+        console.warn('COCO-SSD load warning:', e);
+      }
+    }
+  }
+}
+
+function computeBoxIoU(a, b) {
+  const x1 = Math.max(a.x, b.x);
+  const y1 = Math.max(a.y, b.y);
+  const x2 = Math.min(a.x + a.w, b.x + b.w);
+  const y2 = Math.min(a.y + a.h, b.y + b.h);
+  const interW = Math.max(0, x2 - x1);
+  const interH = Math.max(0, y2 - y1);
+  const interArea = interW * interH;
+  if (interArea <= 0) return 0;
+  const areaA = a.w * a.h;
+  const areaB = b.w * b.h;
+  const minArea = Math.min(areaA, areaB);
+  const unionArea = areaA + areaB - interArea;
+  // Also check containment ratio so a smaller face/head box inside a duplicate tile box is merged
+  return Math.max(interArea / unionArea, (interArea / Math.max(1, minArea)) * 0.9);
+}
+
+function isDuplicateFaceDetection(a, b) {
+  const iou = computeBoxIoU(a, b);
+  if (iou > 0.18) return true;
+
+  const acx = a.x + a.w / 2;
+  const acy = a.y + a.h / 2;
+  const bcx = b.x + b.w / 2;
+  const bcy = b.y + b.h / 2;
+
+  // Check if center of one box lies inside (or slightly outside) the other box
+  const padA = Math.min(a.w, a.h) * 0.25;
+  const padB = Math.min(b.w, b.h) * 0.25;
+  const aInB = acx >= b.x - padB && acx <= b.x + b.w + padB && acy >= b.y - padB && acy <= b.y + b.h + padB;
+  const bInA = bcx >= a.x - padA && bcx <= a.x + a.w + padA && bcy >= a.y - padA && bcy <= a.y + a.h + padA;
+  if (aInB || bInA) return true;
+
+  const distCx = Math.abs(acx - bcx);
+  const distCy = Math.abs(acy - bcy);
+  const avgW = (a.w + b.w) / 2;
+  const avgH = (a.h + b.h) / 2;
+
+  // Normal 2D proximity check
+  if (distCx < avgW * 0.95 && distCy < avgH * 0.95) return true;
+
+  // Vertical double-count guard (e.g. face + hand/chin/neck directly below the same face on the same person, like #18 & #27)
+  if (distCx < avgW * 0.65 && distCy < avgH * 1.45) return true;
+
+  return false;
+}
+
+function isPerspectiveConsistentFaceSize(faceBox, imgW, imgH) {
+  const cyRatio = (faceBox.y + faceBox.h / 2) / imgH;
+  // Ignore ceiling area (top 38% of lecture hall photo)
+  if (cyRatio < 0.38) return false;
+
+  // Perspective scale: a face at y=0.45 (back row) is roughly 10-28px on a 1024px image,
+  // while a face at y=0.75 (front row) is roughly 28-85px.
+  const depthFactor = Math.max(0.12, Math.min(1.0, (cyRatio - 0.35) / 0.55));
+  const minAllowedW = imgW * (0.007 + 0.013 * Math.max(0, depthFactor - 0.35));
+  const maxAllowedW = imgW * (0.025 + 0.065 * depthFactor);
+  const minAllowedH = imgH * (0.009 + 0.016 * Math.max(0, depthFactor - 0.35));
+  const maxAllowedH = imgH * (0.036 + 0.095 * depthFactor);
+
+  if (faceBox.w < minAllowedW || faceBox.w > maxAllowedW) return false;
+  if (faceBox.h < minAllowedH || faceBox.h > maxAllowedH) return false;
+
+  const aspect = faceBox.w / Math.max(1, faceBox.h);
+  if (aspect < 0.52 || aspect > 1.38) return false;
+
+  return true;
+}
+
+function isPerspectiveConsistentPersonBox(personBox, imgW, imgH) {
+  const cyRatio = (personBox.y + personBox.h / 2) / imgH;
+  const topRatio = personBox.y / imgH;
+  if (topRatio < 0.34 || cyRatio < 0.38) return false;
+
+  // Reject giant room-spanning boxes or tiny noise
+  if (personBox.w > imgW * 0.22 || personBox.h > imgH * 0.42) return false;
+  if (personBox.w * personBox.h > imgW * imgH * 0.065) return false;
+
+  const depthFactor = Math.max(0.12, Math.min(1.0, (cyRatio - 0.35) / 0.55));
+  const minW = imgW * (0.016 + 0.03 * Math.max(0, depthFactor - 0.3));
+  const maxW = imgW * (0.06 + 0.16 * depthFactor);
+  const minH = imgH * (0.024 + 0.04 * Math.max(0, depthFactor - 0.3));
+  const maxH = imgH * (0.09 + 0.28 * depthFactor);
+
+  if (personBox.w < minW || personBox.w > maxW) return false;
+  if (personBox.h < minH || personBox.h > maxH) return false;
+
+  const aspect = personBox.w / Math.max(1, personBox.h);
+  if (aspect < 0.35 || aspect > 1.65) return false;
+
+  return true;
+}
+
+/**
+ * Checks whether a face box belongs to a single-person upper-body box.
+ * Used BOTH to collapse multiple detections on the same person (e.g. face + hand/neck) into 1,
+ * AND to find people whose upper body was detected by COCO-SSD even though their face was missed.
+ */
+function doesFaceBelongToPerson(faceBox, personBox) {
+  const fcx = faceBox.x + faceBox.w / 2;
+  const fcy = faceBox.y + faceBox.h / 2;
+
+  // A person's face/head is horizontally centered within the torso width and vertically in the top 65% of the seated upper-body box
+  const withinX = fcx >= personBox.x - faceBox.w * 0.15 && fcx <= personBox.x + personBox.w + faceBox.w * 0.15;
+  const withinY = fcy >= personBox.y - faceBox.h * 0.35 && fcy <= personBox.y + personBox.h * 0.68;
+  return withinX && withinY;
+}
+
+async function detectFacesOnPatch(patchCanvas, minConfidence = 0.45) {
+  if (!state.faceApiReady || !window.faceapi) return [];
+  const results = [];
+  try {
+    const ssdDetections = await window.faceapi.detectAllFaces(
+      patchCanvas,
+      new window.faceapi.SsdMobilenetv1Options({ minConfidence, maxResults: 100 })
+    );
+    ssdDetections.forEach((d) => {
+      results.push({
+        x: d.box.x,
+        y: d.box.y,
+        w: d.box.width,
+        h: d.box.height,
+        score: d.score
+      });
+    });
+  } catch (e) {
+    console.warn('SSD face detect error:', e);
+  }
+  return results;
+}
+
+async function detectPersonsOnPatch(patchCanvas, minScore = 0.32) {
+  if (!state.cocoModel) return [];
+  try {
+    const preds = await state.cocoModel.detect(patchCanvas, 60, minScore);
+    return preds
+      .filter((p) => p.class === 'person')
+      .map((p) => ({
+        x: p.bbox[0],
+        y: p.bbox[1],
+        w: p.bbox[2],
+        h: p.bbox[3],
+        score: p.score
+      }));
+  } catch {
+    return [];
   }
 }
 
 async function runCocoPersonDetectionOnCanvas(canvas) {
   const ctx = canvas.getContext('2d');
-  try {
-    if (!state.cocoModel && window.cocoSsd) {
-      state.cocoModel = await cocoSsd.load();
-    }
-    if (state.cocoModel) {
-      const predictions = await state.cocoModel.detect(canvas, 40, 0.22);
-      const persons = predictions.filter((p) => p.class === 'person');
-      persons.forEach((p, idx) => {
-        const [x, y, w, h] = p.bbox;
-        ctx.strokeStyle = '#22c55e';
-        ctx.lineWidth = 3;
-        ctx.strokeRect(x, y, w, h);
-        ctx.fillStyle = '#22c55e';
-        ctx.fillRect(x, Math.max(0, y - 18), 78, 18);
-        ctx.fillStyle = '#052e16';
-        ctx.font = 'bold 11px monospace';
-        ctx.fillText(`person #${idx + 1}`, x + 4, Math.max(12, y - 5));
-      });
-      if (persons.length > 0) return persons.length;
-    }
-  } catch (e) {
-    console.warn('COCO-SSD fallback used:', e);
+  const W = canvas.width;
+  const H = canvas.height;
+
+  // Keep a clean copy of the image before drawing any boxes so tiling reads clean pixels
+  const sourceCanvas = document.createElement('canvas');
+  sourceCanvas.width = W;
+  sourceCanvas.height = H;
+  sourceCanvas.getContext('2d').drawImage(canvas, 0, 0);
+
+  await ensureDetectionModelsLoaded();
+
+  const rawFaces = [];
+  const rawPersons = [];
+
+  // Multi-scale passes tailored to classroom perspective:
+  // 1. Full image pass (catches front & middle rows)
+  const patches = [
+    { x: 0, y: 0, w: W, h: H, scale: 1.0, minFaceConf: 0.38, runPerson: true, minPersonConf: 0.32 }
+  ];
+
+  // 2. 2-column overlapping grid across the seating area (y: 35%..88%) at 1.45x zoom
+  const midTop = Math.round(H * 0.35);
+  const midBottom = Math.round(H * 0.88);
+  const midH = midBottom - midTop;
+  const cols2 = 2;
+  const stepX2 = W / cols2;
+  const tileW2 = Math.min(W, Math.round(stepX2 * 1.25));
+  for (let c = 0; c < cols2; c++) {
+    const x = Math.max(0, Math.min(W - tileW2, Math.round(c * stepX2 - stepX2 * 0.1)));
+    patches.push({ x, y: midTop, w: tileW2, h: midH, scale: 1.45, minFaceConf: 0.41, runPerson: true, minPersonConf: 0.34 });
   }
-  return Number(document.getElementById('manualPhotoCountInput').value || 4);
+
+  // 3. 3-column overlapping tiles focused on the middle & back rows (y: 38%..68%) at 2.0x zoom
+  // Lowered face threshold to 0.34 (so distant faces in the back left/center are caught) + COCO-SSD upper-body at 0.32
+  const backTop = Math.round(H * 0.38);
+  const backBottom = Math.round(H * 0.68);
+  const backH = backBottom - backTop;
+  const cols3 = 3;
+  const stepX3 = W / cols3;
+  const tileW3 = Math.min(W, Math.round(stepX3 * 1.28));
+  for (let c = 0; c < cols3; c++) {
+    const x = Math.max(0, Math.min(W - tileW3, Math.round(c * stepX3 - stepX3 * 0.12)));
+    patches.push({
+      x,
+      y: backTop,
+      w: tileW3,
+      h: backH,
+      scale: 2.0,
+      minFaceConf: 0.35,
+      runPerson: true,
+      minPersonConf: 0.32,
+      isBackTile: true
+    });
+  }
+
+  const patchCanvas = document.createElement('canvas');
+  const patchCtx = patchCanvas.getContext('2d');
+
+  for (const patch of patches) {
+    const targetW = Math.round(patch.w * (patch.scale || 1));
+    const targetH = Math.round(patch.h * (patch.scale || 1));
+    patchCanvas.width = targetW;
+    patchCanvas.height = targetH;
+    patchCtx.clearRect(0, 0, targetW, targetH);
+    patchCtx.drawImage(sourceCanvas, patch.x, patch.y, patch.w, patch.h, 0, 0, targetW, targetH);
+
+    const invScale = 1 / (patch.scale || 1);
+
+    // A) Detect Faces (SSD MobileNetV1)
+    const faces = await detectFacesOnPatch(patchCanvas, patch.minFaceConf);
+    for (const f of faces) {
+      if (patch.scale > 1) {
+        const margin = 4;
+        const touchesLeft = patch.x > 0 && f.x < margin;
+        const touchesRight = patch.x + patch.w < W && f.x + f.w > targetW - margin;
+        const touchesTop = patch.y > 0 && f.y < margin;
+        const touchesBottom = patch.y + patch.h < H && f.y + f.h > targetH - margin;
+        if (touchesLeft || touchesRight || touchesTop || touchesBottom) continue;
+      }
+
+      const gx = patch.x + f.x * invScale;
+      const gy = patch.y + f.y * invScale;
+      const gw = f.w * invScale;
+      const gh = f.h * invScale;
+      const box = { x: gx, y: gy, w: gw, h: gh, score: f.score, kind: 'face' };
+
+      if (!isPerspectiveConsistentFaceSize(box, W, H)) continue;
+      rawFaces.push(box);
+    }
+
+    // B) Detect Upper-Bodies (COCO-SSD)
+    if (patch.runPerson) {
+      const persons = await detectPersonsOnPatch(patchCanvas, patch.minPersonConf);
+      for (const p of persons) {
+        if (patch.scale > 1) {
+          const margin = 6;
+          const touchesLeft = patch.x > 0 && p.x < margin;
+          const touchesRight = patch.x + patch.w < W && p.x + p.w > targetW - margin;
+          if (touchesLeft || touchesRight) continue;
+        }
+        const gx = patch.x + p.x * invScale;
+        const gy = patch.y + p.y * invScale;
+        const gw = p.w * invScale;
+        const gh = p.h * invScale;
+        const pBox = { x: gx, y: gy, w: gw, h: gh, score: p.score, kind: 'person' };
+
+        if (!isPerspectiveConsistentPersonBox(pBox, W, H)) continue;
+        rawPersons.push(pBox);
+      }
+    }
+  }
+
+  // Step 1: Non-Maximum Suppression (NMS) on Faces
+  rawFaces.sort((a, b) => b.score - a.score);
+  const mergedFaces = [];
+  for (const cand of rawFaces) {
+    const duplicate = mergedFaces.some((kept) => isDuplicateFaceDetection(cand, kept));
+    if (!duplicate) mergedFaces.push(cand);
+  }
+
+  // Step 2: Non-Maximum Suppression (NMS) on Upper-Body Person Boxes
+  rawPersons.sort((a, b) => b.score - a.score);
+  const mergedPersons = [];
+  for (const cand of rawPersons) {
+    const duplicate = mergedPersons.some((kept) => computeBoxIoU(cand, kept) > 0.35);
+    if (!duplicate) mergedPersons.push(cand);
+  }
+
+  // Step 3: Cross-Model Verification & Fusion (Upper-Body + Face)
+  // 3a) Deduplicate using Upper-Body boxes: if 2 face detections fall inside a narrow single-person torso box
+  //     (e.g., face + hand/neck vertically aligned on the same student like #18 & #27), keep only the higher-confidence/upper face!
+  const verifiedFaces = [];
+  const consumedFaceIndices = new Set();
+
+  for (const pBox of mergedPersons) {
+    const matchingFaceIndices = [];
+    mergedFaces.forEach((fBox, idx) => {
+      if (doesFaceBelongToPerson(fBox, pBox)) {
+        matchingFaceIndices.push(idx);
+      }
+    });
+
+    if (matchingFaceIndices.length >= 2) {
+      // Check if two faces inside the same torso box are vertically stacked (same person's head + hand/collar)
+      // vs horizontally separated (two adjacent students sitting close together)
+      for (let i = 0; i < matchingFaceIndices.length; i++) {
+        for (let j = i + 1; j < matchingFaceIndices.length; j++) {
+          const idxA = matchingFaceIndices[i];
+          const idxB = matchingFaceIndices[j];
+          const fA = mergedFaces[idxA];
+          const fB = mergedFaces[idxB];
+          const dx = Math.abs((fA.x + fA.w / 2) - (fB.x + fB.w / 2));
+          const avgW = (fA.w + fB.w) / 2;
+          // If horizontally aligned on the same torso column (dx < 1.15 * faceWidth), the lower/weaker one is a double-count on the same body!
+          if (dx < avgW * 1.15) {
+            const dropIdx = fA.score >= fB.score ? idxB : idxA;
+            consumedFaceIndices.add(dropIdx);
+          }
+        }
+      }
+    }
+  }
+
+  mergedFaces.forEach((fBox, idx) => {
+    if (!consumedFaceIndices.has(idx)) {
+      verifiedFaces.push(fBox);
+    }
+  });
+
+  // 3b) Complement missed faces using Upper-Body detections:
+  //     If COCO-SSD confidently detected a student's upper body (e.g. in the back/middle rows or looking down),
+  //     and NO face box is inside or overlapping that upper body, estimate the head box at the top-center of the torso!
+  const finalDetections = [...verifiedFaces];
+
+  for (const pBox of mergedPersons) {
+    const hasMatchingFace = finalDetections.some(
+      (fBox) => doesFaceBelongToPerson(fBox, pBox) || computeBoxIoU(fBox, pBox) > 0.15
+    );
+    if (!hasMatchingFace && pBox.score >= 0.34) {
+      // Derive a head-sized box at the top-center of the detected upper body
+      const headW = Math.max(W * 0.012, Math.min(pBox.w * 0.42, pBox.h * 0.38));
+      const headH = headW * 1.15;
+      const headX = pBox.x + (pBox.w - headW) / 2;
+      const headY = pBox.y + pBox.h * 0.04;
+      const headBox = { x: headX, y: headY, w: headW, h: headH, score: pBox.score, kind: 'upper-body' };
+
+      if (!isPerspectiveConsistentFaceSize(headBox, W, H)) continue;
+      const isDup = finalDetections.some((existing) => isDuplicateFaceDetection(headBox, existing));
+      if (!isDup) {
+        finalDetections.push(headBox);
+      }
+    }
+  }
+
+  // Sort detections top-to-bottom, left-to-right for clean numbering
+  finalDetections.sort((a, b) => {
+    const rowDiff = Math.abs(a.y - b.y);
+    if (rowDiff > H * 0.04) return a.y - b.y;
+    return a.x - b.x;
+  });
+
+  // Draw crisp, proportional bounding boxes & badges scaled to the image resolution
+  const lineWidth = Math.max(2, Math.round(W / 420));
+  const fontSize = Math.max(11, Math.round(W / 85));
+  const badgeH = fontSize + 6;
+
+  finalDetections.forEach((d, idx) => {
+    const x = Math.round(d.x);
+    const y = Math.round(d.y);
+    const w = Math.round(d.w);
+    const h = Math.round(d.h);
+
+    ctx.strokeStyle = '#22c55e';
+    ctx.lineWidth = lineWidth;
+    ctx.strokeRect(x, y, w, h);
+
+    const label = `#${idx + 1}`;
+    ctx.font = `bold ${fontSize}px monospace`;
+    const badgeW = Math.max(ctx.measureText(label).width + 8, 28);
+    const badgeY = Math.max(0, y - badgeH);
+
+    ctx.fillStyle = '#22c55e';
+    ctx.fillRect(x, badgeY, badgeW, badgeH);
+    ctx.fillStyle = '#052e16';
+    ctx.fillText(label, x + 4, badgeY + fontSize);
+  });
+
+  if (finalDetections.length > 0) return finalDetections.length;
+  return Number(document.getElementById('manualPhotoCountInput').value || 0);
 }
 
-async function syncCanvasPhotoAuditToServer(detectedCount) {
+async function syncCanvasPhotoAuditToServer(detectedCount, includeCanvasImage = true) {
   if (!state.activeSession) return alert('Start a session first.');
-  const canvas = document.getElementById('photoAuditCanvas');
-  const photoDataUrl = canvas.toDataURL('image/jpeg', 0.75);
+  let photoDataUrl = null;
+  if (includeCanvasImage) {
+    const canvas = document.getElementById('photoAuditCanvas');
+    photoDataUrl = canvas.toDataURL('image/jpeg', 0.92);
+  }
 
   document.getElementById('manualPhotoCountInput').value = detectedCount;
   await fetch(`/api/sessions/${state.activeSession.id}/photo-audit`, {
@@ -826,26 +1300,27 @@ document.getElementById('classroomPhotoInput').addEventListener('change', (e) =>
     const img = new Image();
     img.onload = async () => {
       const canvas = document.getElementById('photoAuditCanvas');
+      const { width, height } = fitImageDimensions(img.naturalWidth || img.width, img.naturalHeight || img.height);
+      canvas.width = width;
+      canvas.height = height;
       const ctx = canvas.getContext('2d');
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      state.hasUploadedPhoto = true;
+      state.isPhotoPreviewOpen = false;
+      updatePhotoPreviewVisibility();
       const count = await runCocoPersonDetectionOnCanvas(canvas);
-      await syncCanvasPhotoAuditToServer(count);
+      await syncCanvasPhotoAuditToServer(count, true);
     };
     img.src = ev.target.result;
   };
   reader.readAsDataURL(file);
-});
-
-document.getElementById('btnSimulateCrowdPhoto').addEventListener('click', async () => {
-  drawSampleClassroomIllustration(4);
-  await syncCanvasPhotoAuditToServer(4);
+  e.target.value = '';
 });
 
 document.getElementById('btnSyncPhotoCount').addEventListener('click', async () => {
   const count = Number(document.getElementById('manualPhotoCountInput').value || 0);
-  drawSampleClassroomIllustration(count);
-  await syncCanvasPhotoAuditToServer(count);
+  await syncCanvasPhotoAuditToServer(count, false);
 });
 
 document.getElementById('btnOpenLiveWebcam').addEventListener('click', async () => {
@@ -871,10 +1346,21 @@ document.getElementById('btnOpenLiveWebcam').addEventListener('click', async () 
 document.getElementById('btnCaptureWebcamFrame').addEventListener('click', async () => {
   const video = document.getElementById('webcamVideo');
   const canvas = document.getElementById('photoAuditCanvas');
+  const { width, height } = fitImageDimensions(video.videoWidth || 1280, video.videoHeight || 960);
+  canvas.width = width;
+  canvas.height = height;
   const ctx = canvas.getContext('2d');
   ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+  if (state.webcamStream) {
+    state.webcamStream.getTracks().forEach((t) => t.stop());
+    state.webcamStream = null;
+    document.getElementById('webcamContainer')?.classList.add('hidden');
+  }
+  state.hasUploadedPhoto = true;
+  state.isPhotoPreviewOpen = false;
+  updatePhotoPreviewVisibility();
   const count = await runCocoPersonDetectionOnCanvas(canvas);
-  await syncCanvasPhotoAuditToServer(count);
+  await syncCanvasPhotoAuditToServer(count, true);
 });
 
 // --- 4.3 Attendance History & Per-Student Filter Across All Lectures ---
@@ -1065,8 +1551,8 @@ function renderRepliesThreadHtml(question) {
   return `
     <div class="qa-replies-thread">
       ${replies
-        .map(
-          (r) => `
+      .map(
+        (r) => `
           <div class="qa-reply-box ${r.author_role === 'STUDENT' ? 'student-reply' : ''}">
             <div class="qa-reply-header">
               <strong>${r.author_role === 'ADMIN' ? '👨‍🏫' : '👩‍🎓'} ${r.author_name} (${r.author_role === 'ADMIN' ? 'Lecturer' : 'Student'})</strong>
@@ -1075,8 +1561,8 @@ function renderRepliesThreadHtml(question) {
             <div>${r.content}</div>
           </div>
         `
-        )
-        .join('')}
+      )
+      .join('')}
     </div>
   `;
 }
@@ -1113,9 +1599,9 @@ function renderAdminQuestions(questions, stats = null) {
           <input type="text" id="replyInput_${q.id}" placeholder="${q.replies?.length ? 'Add another reply / follow-up (sends OS push to student)...' : 'Write a reply (sends OS push notification to the student who asked)...'}" />
           <button class="btn btn-sm btn-accent" onclick="sendLecturerReply(${q.id})">💬 Send Reply (Push to Student)</button>
           ${!q.is_dismissed
-            ? `<button class="btn btn-sm btn-outline" onclick="dismissQuestion(${q.id})">✅ Answered Verbally (Dismiss)</button>`
-            : ''
-          }
+          ? `<button class="btn btn-sm btn-outline" onclick="dismissQuestion(${q.id})">✅ Answered Verbally (Dismiss)</button>`
+          : ''
+        }
         </div>
       </div>
     `
@@ -1354,89 +1840,460 @@ document.getElementById('btnClosePoll').addEventListener('click', async () => {
 });
 
 // --- 4.6 Feature 4: Live Recording / File Upload & ML Lecture Summary ---
-document.getElementById('btnToggleRecording').addEventListener('click', () => {
+function showSummaryAlert(type, message) {
+  const errEl = document.getElementById('summaryErrorAlert');
+  const okEl = document.getElementById('summarySuccessAlert');
+  if (errEl) {
+    errEl.textContent = type === 'error' ? message : '';
+    errEl.classList.toggle('hidden', type !== 'error' || !message);
+  }
+  if (okEl) {
+    okEl.textContent = type === 'success' ? message : '';
+    okEl.classList.toggle('hidden', type !== 'success' || !message);
+  }
+}
+
+function setSummaryProcessingState(isProcessing, subtext = null) {
+  state.isSummarizing = isProcessing;
+  const btn = document.getElementById('btnGenerateSummary');
+  const box = document.getElementById('summaryProcessingStatus');
+  const subEl = document.getElementById('summaryProcessingSubtext');
+  if (box) box.classList.toggle('hidden', !isProcessing);
+  if (subEl && subtext) subEl.textContent = subtext;
+  if (btn) {
+    btn.disabled = isProcessing;
+    btn.innerHTML = isProcessing
+      ? '<span class="gear-spinner" style="font-size:1.1rem">⚙️</span> הסיכום באמצע עיבוד...'
+      : '✨ Summarize Lecture';
+  }
+}
+
+function updateRecordedAudioPreview(dataUrl, labelText) {
+  const wrap = document.getElementById('recordedAudioPreviewWrap');
+  const player = document.getElementById('recordedAudioPlayer');
+  const label = document.getElementById('recordedAudioLabel');
+  if (!wrap || !player) return;
+  if (dataUrl) {
+    player.src = dataUrl;
+    if (label && labelText) label.textContent = labelText;
+    wrap.classList.remove('hidden');
+  } else {
+    player.removeAttribute('src');
+    wrap.classList.add('hidden');
+  }
+}
+
+async function stopActiveAudioRecorder() {
+  if (state.mediaRecorder && state.mediaRecorder.state !== 'inactive') {
+    await new Promise((resolve) => {
+      state.mediaRecorder.addEventListener('stop', resolve, { once: true });
+      try {
+        state.mediaRecorder.stop();
+      } catch {
+        resolve();
+      }
+    });
+  }
+  if (state.audioStream) {
+    state.audioStream.getTracks().forEach((t) => t.stop());
+    state.audioStream = null;
+  }
+}
+
+document.getElementById('btnToggleRecording').addEventListener('click', async () => {
   const btn = document.getElementById('btnToggleRecording');
   const indicator = document.getElementById('recordingTimer');
   const textarea = document.getElementById('summaryTranscriptInput');
+  showSummaryAlert(null, '');
 
   if (!state.isRecording) {
     state.isRecording = true;
+    state.recordedChunks = [];
+    state.recordedMediaBase64 = null;
+    state.recordedMediaMimeType = null;
+    updateRecordedAudioPreview(null);
+
     btn.textContent = '⏹ Stop Live Recording';
     btn.className = 'btn btn-danger';
     indicator.classList.remove('hidden');
+    indicator.textContent = '🔴 Recording live audio...';
 
+    // 1. Capture real microphone audio via MediaRecorder so it can be sent to Gemini Multimodal API
+    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder) {
+      try {
+        state.audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+          ? 'audio/webm;codecs=opus'
+          : MediaRecorder.isTypeSupported('audio/webm')
+            ? 'audio/webm'
+            : '';
+        state.mediaRecorder = mimeType
+          ? new MediaRecorder(state.audioStream, { mimeType })
+          : new MediaRecorder(state.audioStream);
+
+        state.mediaRecorder.ondataavailable = (ev) => {
+          if (ev.data && ev.data.size > 0) state.recordedChunks.push(ev.data);
+        };
+
+        state.mediaRecorder.onstop = () => {
+          if (state.recordedChunks.length === 0) return;
+          const actualMime = (state.mediaRecorder?.mimeType || 'audio/webm').split(';')[0];
+          const blob = new Blob(state.recordedChunks, { type: actualMime });
+          const reader = new FileReader();
+          reader.onload = (ev) => {
+            state.recordedMediaBase64 = ev.target.result;
+            state.recordedMediaMimeType = actualMime;
+            updateRecordedAudioPreview(
+              ev.target.result,
+              `🎧 Live audio recording captured (${Math.max(1, Math.round(blob.size / 1024))} KB) — ready for Gemini AI summary`
+            );
+          };
+          reader.readAsDataURL(blob);
+        };
+
+        state.mediaRecorder.start(250);
+      } catch (err) {
+        console.warn('Microphone capture unavailable, falling back to speech/transcript mode:', err);
+      }
+    }
+
+    // 2. Also run browser SpeechRecognition in parallel for live visible transcription if supported
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (SpeechRecognition) {
-      state.speechRecognition = new SpeechRecognition();
-      state.speechRecognition.continuous = true;
-      state.speechRecognition.interimResults = false;
-      state.speechRecognition.lang = 'en-US';
-      state.speechRecognition.onresult = (event) => {
-        for (let i = event.resultIndex; i < event.results.length; i++) {
-          if (event.results[i].isFinal) {
-            textarea.value += (textarea.value ? ' ' : '') + event.results[i][0].transcript;
+      try {
+        state.speechRecognition = new SpeechRecognition();
+        state.speechRecognition.continuous = true;
+        state.speechRecognition.interimResults = true;
+        state.speechRecognition.lang = document.documentElement.lang || 'he-IL';
+        let finalBuffer = textarea.value ? textarea.value.trim() + ' ' : '';
+        state.speechRecognition.onresult = (event) => {
+          let interim = '';
+          for (let i = event.resultIndex; i < event.results.length; i++) {
+            const chunk = event.results[i][0].transcript;
+            if (event.results[i].isFinal) {
+              finalBuffer += chunk + ' ';
+            } else {
+              interim += chunk;
+            }
           }
-        }
-      };
-      state.speechRecognition.start();
-    } else if (!textarea.value.trim()) {
-      textarea.value =
-        'Today we discussed the Strategy and Observer design patterns in Object-Oriented Design. The Strategy pattern encapsulates interchangeable algorithms behind a common interface, whereas the Observer pattern enables event-driven notifications such as our real-time Socket.IO classroom alerts.';
+          textarea.value = (finalBuffer + interim).trim();
+        };
+        state.speechRecognition.onerror = (ev) => {
+          console.warn('SpeechRecognition notice:', ev.error);
+        };
+        state.speechRecognition.start();
+      } catch (e) {
+        console.warn('SpeechRecognition start failed:', e);
+      }
     }
   } else {
     state.isRecording = false;
-    btn.textContent = '⏺ Start Live Recording';
+    btn.textContent = '⏺ Start Recording';
     btn.className = 'btn btn-primary';
     indicator.classList.add('hidden');
+
     if (state.speechRecognition) {
-      state.speechRecognition.stop();
+      try {
+        state.speechRecognition.stop();
+      } catch {
+        /* ignore */
+      }
       state.speechRecognition = null;
     }
-    if (!textarea.value.trim()) {
+
+    await stopActiveAudioRecorder();
+
+    if (!textarea.value.trim() && !state.recordedMediaBase64) {
       textarea.value =
         'Recorded Live Lecture: We examined how dual-factor attendance combines QR tokens with Haversine GPS proximity and AI computer vision headcount verification, followed by low-level UML class and sequence diagrams.';
     }
   }
 });
 
-document.getElementById('lectureFileInput').addEventListener('change', (e) => {
+/**
+ * Extracts and compresses the FULL audio track from a video/audio file (e.g. a 10–45 minute MP4 lecture recording)
+ * using Web Audio API (OfflineAudioContext -> adaptive mono 8-bit/16-bit WAV) so the entire recording fits in Gemini's payload.
+ */
+async function extractCompactWavFromMediaFile(file) {
+  const arrayBuffer = await file.arrayBuffer();
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  const tempCtx = new AudioCtx();
+  let decoded;
+  try {
+    decoded = await tempCtx.decodeAudioData(arrayBuffer.slice(0));
+  } finally {
+    tempCtx.close().catch(() => { });
+  }
+
+  const durationSec = decoded.duration;
+  // Adaptive sample rate & bit depth so full recordings (10m, 20m, 45m+) stay under ~6MB inline payload
+  const targetSampleRate = durationSec > 1200 ? 4000 : durationSec > 600 ? 5000 : 6000;
+  const use8Bit = durationSec > 480; // 8-bit PCM for >8 min recordings cuts payload size in half
+  const bytesPerSample = use8Bit ? 1 : 2;
+
+  const frameCount = Math.max(1, Math.floor(durationSec * targetSampleRate));
+  const offlineCtx = new OfflineAudioContext(1, frameCount, targetSampleRate);
+  const source = offlineCtx.createBufferSource();
+  source.buffer = decoded;
+  source.connect(offlineCtx.destination);
+  source.start(0);
+  const rendered = await offlineCtx.startRendering();
+  const samples = rendered.getChannelData(0);
+
+  const dataByteLength = samples.length * bytesPerSample;
+  const wavBuffer = new ArrayBuffer(44 + dataByteLength);
+  const view = new DataView(wavBuffer);
+  const writeStr = (offset, str) => {
+    for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+  };
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + dataByteLength, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, 1, true); // Mono
+  view.setUint32(24, targetSampleRate, true);
+  view.setUint32(28, targetSampleRate * bytesPerSample, true);
+  view.setUint16(32, bytesPerSample, true);
+  view.setUint16(34, bytesPerSample * 8, true);
+  writeStr(36, 'data');
+  view.setUint32(40, dataByteLength, true);
+
+  let offset = 44;
+  if (use8Bit) {
+    for (let i = 0; i < samples.length; i++, offset += 1) {
+      const s = Math.max(-1, Math.min(1, samples[i]));
+      view.setUint8(offset, Math.round((s + 1) * 127.5));
+    }
+  } else {
+    for (let i = 0; i < samples.length; i++, offset += 2) {
+      const s = Math.max(-1, Math.min(1, samples[i]));
+      view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+    }
+  }
+
+  const wavBlob = new Blob([wavBuffer], { type: 'audio/wav' });
+  const dataUrl = await new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result);
+    r.onerror = reject;
+    r.readAsDataURL(wavBlob);
+  });
+  return {
+    dataUrl,
+    mimeType: 'audio/wav',
+    sizeKB: Math.max(1, Math.round(wavBlob.size / 1024)),
+    durationSec: Math.round(durationSec)
+  };
+}
+
+document.getElementById('lectureFileInput').addEventListener('change', async (e) => {
   const file = e.target.files[0];
   if (!file) return;
-  document.getElementById('summaryTitleInput').value = `Recorded Lecture: ${file.name}`;
+  showSummaryAlert(null, '');
+  const cleanFileTitle = file.name.replace(/\.[^/.]+$/, '');
+  document.getElementById('summaryTitleInput').value = cleanFileTitle;
+
   if (file.type.startsWith('text/') || /\.(txt|md|srt|vtt)$/i.test(file.name)) {
+    state.recordedMediaBase64 = null;
+    state.recordedMediaMimeType = null;
+    updateRecordedAudioPreview(null);
     const reader = new FileReader();
     reader.onload = (ev) => {
       document.getElementById('summaryTranscriptInput').value = ev.target.result;
     };
     reader.readAsText(file);
+    return;
+  }
+
+  // Clear any old placeholder text so Gemini summarizes the actual audio content rather than a filename string
+  const textarea = document.getElementById('summaryTranscriptInput');
+  if (/^\[Uploaded Media Recording:/i.test(textarea.value.trim())) {
+    textarea.value = '';
+  }
+
+  // If the file is small (< 6MB) and already audio, read directly; if it's a video or larger file, extract compact WAV audio!
+  if (file.size <= 6 * 1024 * 1024 && file.type.startsWith('audio/')) {
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      state.recordedMediaBase64 = ev.target.result;
+      state.recordedMediaMimeType = file.type || 'audio/webm';
+      updateRecordedAudioPreview(
+        ev.target.result,
+        `🎧 קובץ שמע מוכן לסיכום ב-Gemini AI (${file.name}, ${Math.max(1, Math.round(file.size / 1024))} KB)`
+      );
+    };
+    reader.readAsDataURL(file);
   } else {
-    document.getElementById('summaryTranscriptInput').value =
-      `[Uploaded Media Recording: ${file.name} (${Math.round(file.size / 1024)} KB)]\nIn this recorded lecture session, the lecturer demonstrated object-oriented decomposition, SRS functional traceability, real-time WebSocket event handling, and automated unit testing strategies.`;
+    state.isExtractingAudio = true;
+    try {
+      setSummaryProcessingState(true, `מחלץ ודוחס את ערוץ השמע מתוך הקובץ "${file.name}" (${Math.round(file.size / (1024 * 1024))} MB) לשליחה ל-Gemini...`);
+      const extracted = await extractCompactWavFromMediaFile(file);
+      state.recordedMediaBase64 = extracted.dataUrl;
+      state.recordedMediaMimeType = extracted.mimeType;
+      const mins = Math.floor(extracted.durationSec / 60);
+      const secs = extracted.durationSec % 60;
+      const timeLabel = mins > 0 ? `${mins} דק' ו-${secs} שנ'` : `${extracted.durationSec} שניות`;
+      updateRecordedAudioPreview(
+        extracted.dataUrl,
+        `🎧 ערוץ השמע המלא חולץ מההקלטה (${timeLabel}, ${extracted.sizeKB} KB) — מוכן לשליחה ל-Gemini AI`
+      );
+    } catch (err) {
+      console.warn('Audio extraction fallback:', err);
+      showSummaryAlert('error', `לא ניתן היה לחלץ שמע מקובץ הווידאו: ${err.message}`);
+    } finally {
+      state.isExtractingAudio = false;
+      setSummaryProcessingState(false);
+    }
   }
 });
 
 document.getElementById('btnGenerateSummary').addEventListener('click', async () => {
+  if (state.isSummarizing || state.isExtractingAudio) return;
+  showSummaryAlert(null, '');
+
+  // If the user clicked Summarize while still recording, stop recording first and wait for audio blob
+  if (state.isRecording) {
+    document.getElementById('btnToggleRecording').click();
+    await new Promise((r) => setTimeout(r, 350));
+  }
+
+  // Ensure a course exists (auto-create a default course if the lecturer hasn't created one yet)
+  if (!state.activeCourseId) {
+    try {
+      setSummaryProcessingState(true, 'יוצר קורס ברירת מחדל ומכין את הקריאה לשירות ה-AI...');
+      const cRes = await fetch('/api/courses', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          lecturerId: state.user.id,
+          code: 'SE-101',
+          name: 'Introduction to Software Engineering',
+          description: 'Auto-created course for lecture summary'
+        })
+      });
+      const cData = await cRes.json();
+      if (cData.course) {
+        state.activeCourseId = cData.course.id;
+      }
+    } catch (err) {
+      setSummaryProcessingState(false);
+      return showSummaryAlert('error', 'Please create or select a course first (+ Course in the top bar).');
+    }
+  }
+
   const title =
     document.getElementById('summaryTitleInput').value.trim() ||
-    state.activeSession?.title ||
     `Lecture Summary (${new Date().toLocaleDateString()})`;
-  const transcript = document.getElementById('summaryTranscriptInput').value.trim();
-  if (!transcript) return alert('Please record or enter/upload a lecture transcript first.');
+  const rawInputText = document.getElementById('summaryTranscriptInput').value.trim();
+  const transcript = rawInputText.replace(/^\[Uploaded Media Recording:[^\]]*\]\s*/i, '').trim();
 
-  const res = await fetch('/api/summaries/generate', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      courseId: state.activeCourseId,
-      sessionId: state.activeSession?.id || null,
-      title,
-      transcript
-    })
-  });
-  const data = await res.json();
-  if (data.error) return alert(data.error);
-  await loadAdminCourseData();
+  if (!transcript && !state.recordedMediaBase64) {
+    return showSummaryAlert(
+      'error',
+      'לא נמצאה הקלטת שמע או תמלול לסיכום — אנא הקלט הרצאה, העלה קובץ הקלטה/וידאו (המתן לסיום חילוץ השמע) או הקלד טקסט.'
+    );
+  }
+
+  setSummaryProcessingState(
+    true,
+    state.recordedMediaBase64
+      ? 'מעלה את הקלטת השמע לשירות Google Gemini לפענוח וסיכום תוכן ההרצאה (פעולה זו עשויה להימשך כ-15–30 שניות)...'
+      : 'פונה לשירות ה-AI החיצוני (Google Gemini) לסיכום ההרצאה, אנא המתן...'
+  );
+
+  try {
+    const res = await fetch('/api/summaries/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        courseId: state.activeCourseId,
+        title,
+        transcript,
+        mediaBase64: state.recordedMediaBase64 || null,
+        mediaMimeType: state.recordedMediaMimeType || null
+      })
+    });
+    const data = await res.json();
+    if (!res.ok || data.error) {
+      showSummaryAlert('error', data.error || 'שגיאה ביצירת סיכום ההרצאה.');
+      return;
+    }
+
+    const sumListRes = await fetch(`/api/courses/${state.activeCourseId}/summaries?role=ADMIN`);
+    const sumListData = await sumListRes.json();
+    renderAdminSummaries(sumListData.summaries || []);
+
+    const providerLabel = data.aiProvider || 'AI';
+    showSummaryAlert('success', `✅ הסיכום הושלם בהצלחה באמצעות ${providerLabel} ונשמר כטיוטה לאישור המרצה!`);
+    refreshDashboard().catch((e) => console.warn('Dashboard refresh notice:', e));
+  } catch (err) {
+    showSummaryAlert('error', `שגיאת תקשורת בעת יצירת הסיכום: ${err.message}`);
+  } finally {
+    setSummaryProcessingState(false);
+  }
 });
+
+function normalizeMarkdownText(rawText) {
+  if (!rawText) return '';
+  return String(rawText)
+    // Clean duplicate heading markers like "### 1. ### תקציר" -> "### 1. תקציר"
+    .replace(/^(#{1,6})\s*(\d+[.)]?)\s*#{1,6}\s*/gm, '$1 $2 ')
+    .replace(/^(#{1,6})\s*#{1,6}\s*/gm, '$1 ');
+}
+
+function renderMarkdownAndMathHtml(rawMarkdown) {
+  const cleaned = normalizeMarkdownText(rawMarkdown);
+  if (!cleaned) return '';
+
+  // Detect whether text is primarily Hebrew/RTL
+  const hasHebrew = /[\u0590-\u05FF]/.test(cleaned);
+  const dirAttr = hasHebrew ? 'rtl' : 'ltr';
+
+  // Protect LaTeX blocks ($$...$$ and $...$) from Marked consuming underscores/asterisks
+  const mathTokens = [];
+  const tokenized = cleaned
+    .replace(/\$\$([\s\S]+?)\$\$/g, (_, expr) => {
+      const id = `@@MATH_BLOCK_${mathTokens.length}@@`;
+      mathTokens.push({ id, expr: expr.trim(), display: true });
+      return id;
+    })
+    .replace(/\$([^\n$]+?)\$/g, (_, expr) => {
+      const id = `@@MATH_INLINE_${mathTokens.length}@@`;
+      mathTokens.push({ id, expr: expr.trim(), display: false });
+      return id;
+    });
+
+  let html = '';
+  if (window.marked && typeof window.marked.parse === 'function') {
+    html = window.marked.parse(tokenized, { breaks: true, gfm: true });
+  } else {
+    html = tokenized
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/\n/g, '<br/>');
+  }
+
+  // Restore and render LaTeX math via KaTeX if loaded
+  mathTokens.forEach((token) => {
+    let renderedMath = token.display ? `$$${token.expr}$$` : `$${token.expr}$`;
+    if (window.katex && typeof window.katex.renderToString === 'function') {
+      try {
+        renderedMath = window.katex.renderToString(token.expr, {
+          displayMode: token.display,
+          throwOnError: false
+        });
+      } catch {
+        /* keep fallback */
+      }
+    }
+    html = html.split(token.id).join(renderedMath);
+  });
+
+  return `<div class="rendered-markdown" dir="${dirAttr}">${html}</div>`;
+}
 
 function renderAdminSummaries(summaries) {
   const list = document.getElementById('adminSummariesList');
@@ -1451,11 +2308,19 @@ function renderAdminSummaries(summaries) {
       <div class="summary-card">
         <div class="card-header">
           <strong>${s.title}</strong>
-          <span class="status-badge ${s.is_published ? 'live' : 'closed'}">
-            ${s.is_published ? '✅ PUBLISHED TO STUDENTS' : '📝 DRAFT (Only Lecturer Sees This)'}
-          </span>
+          <div class="row-actions">
+            <button type="button" class="btn btn-sm btn-outline" onclick="toggleSummaryEditMode(${s.id})" id="btnToggleEditSummary_${s.id}">
+              ✏️ ערוך טקסט (Edit)
+            </button>
+            <span class="status-badge ${s.is_published ? 'live' : 'closed'}">
+              ${s.is_published ? '✅ PUBLISHED TO STUDENTS' : '📝 DRAFT (Only Lecturer Sees This)'}
+            </span>
+          </div>
         </div>
-        <textarea id="summaryEdit_${s.id}" rows="7">${s.summary_markdown}</textarea>
+        <div id="summaryPreview_${s.id}">
+          ${renderMarkdownAndMathHtml(s.summary_markdown)}
+        </div>
+        <textarea id="summaryEdit_${s.id}" class="summary-editor-area hidden" rows="9">${s.summary_markdown}</textarea>
         <div class="form-split">
           <small class="card-desc">${s.created_at}</small>
           <button class="btn btn-sm btn-primary" onclick="publishSummary(${s.id})">
@@ -1467,6 +2332,27 @@ function renderAdminSummaries(summaries) {
     )
     .join('');
 }
+
+window.toggleSummaryEditMode = function (summaryId) {
+  const previewEl = document.getElementById(`summaryPreview_${summaryId}`);
+  const textareaEl = document.getElementById(`summaryEdit_${summaryId}`);
+  const btnEl = document.getElementById(`btnToggleEditSummary_${summaryId}`);
+  if (!previewEl || !textareaEl) return;
+
+  const isEditing = !textareaEl.classList.contains('hidden');
+  if (isEditing) {
+    // Update live preview from edited markdown
+    previewEl.innerHTML = renderMarkdownAndMathHtml(textareaEl.value);
+    textareaEl.classList.add('hidden');
+    previewEl.classList.remove('hidden');
+    if (btnEl) btnEl.textContent = '✏️ ערוך טקסט (Edit)';
+  } else {
+    previewEl.classList.add('hidden');
+    textareaEl.classList.remove('hidden');
+    textareaEl.focus();
+    if (btnEl) btnEl.textContent = '👁️ תצוגה מעוצבת (Preview)';
+  }
+};
 
 window.publishSummary = async function (summaryId) {
   const summaryMarkdown = document.getElementById(`summaryEdit_${summaryId}`).value;
@@ -1564,8 +2450,8 @@ async function loadAdminSubmissionsForSelected(assignmentId) {
         </div>
         ${s.llm_review
           ? `
-            <div class="markdown-box mt-8"><strong>🤖 LLM Deep Review:</strong>\n${s.llm_review}</div>
-            <div class="markdown-box mt-8"><strong>📊 Anonymous Comparison to Classmates:</strong>\n${s.llm_comparison}</div>
+            <div class="mt-8"><strong>🤖 LLM Deep Review:</strong>${renderMarkdownAndMathHtml(s.llm_review)}</div>
+            <div class="mt-8"><strong>📊 Anonymous Comparison to Classmates:</strong>${renderMarkdownAndMathHtml(s.llm_comparison)}</div>
           `
           : ''
         }
@@ -1923,7 +2809,7 @@ function renderStudentSummaries(summaries) {
           <strong>📅 ${s.title}</strong>
           <small>${s.created_at.slice(0, 10)}</small>
         </div>
-        <div class="markdown-box">${s.summary_markdown}</div>
+        ${renderMarkdownAndMathHtml(s.summary_markdown)}
       </div>
     `
     )
@@ -2000,8 +2886,8 @@ async function renderStudentAssignments(assignments) {
             <div class="alert alert-info mt-12">
               <strong>🎯 Estimated LLM Benchmark Score: ${mySub.score}/100</strong>
             </div>
-            <div class="markdown-box mt-8"><strong>🤖 Your Individual LLM Deep Review:</strong>\n${mySub.llm_review}</div>
-            <div class="markdown-box mt-8"><strong>📊 Anonymous Comparison to Other Students' Work:</strong>\n${mySub.llm_comparison}</div>
+            <div class="mt-8"><strong>🤖 Your Individual LLM Deep Review:</strong>${renderMarkdownAndMathHtml(mySub.llm_review)}</div>
+            <div class="mt-8"><strong>📊 Anonymous Comparison to Other Students' Work:</strong>${renderMarkdownAndMathHtml(mySub.llm_comparison)}</div>
           `
         : ''
       }

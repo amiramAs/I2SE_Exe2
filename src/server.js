@@ -47,7 +47,7 @@ function createApp(dbPath) {
   });
 
   app.use(cors());
-  app.use(express.json({ limit: '15mb' }));
+  app.use(express.json({ limit: '50mb' }));
   app.use(express.static(path.join(__dirname, '../public')));
 
   const lanIp = getLocalLanIp();
@@ -409,10 +409,10 @@ function createApp(dbPath) {
     try {
       const authorUser = req.body.userId
         ? {
-            id: Number(req.body.userId),
-            name: req.body.authorName,
-            role: req.body.authorRole || 'ADMIN'
-          }
+          id: Number(req.body.userId),
+          name: req.body.authorName,
+          role: req.body.authorRole || 'ADMIN'
+        }
         : null;
       const question = qaService.replyToQuestion(Number(req.params.id), req.body.replyText, authorUser);
       const latestReply = question.replies[question.replies.length - 1] || {
@@ -547,20 +547,22 @@ function createApp(dbPath) {
 
   app.post('/api/summaries/generate', async (req, res) => {
     try {
-      const { courseId, sessionId, title, transcript } = req.body;
-      const allQuestions = qaService.getQuestionsByCourse(Number(courseId));
-      const sessionQuestions = sessionId
-        ? allQuestions.filter((q) => q.session_id === Number(sessionId))
-        : allQuestions.slice(0, 5);
+      const { courseId, title, transcript, mediaBase64, mediaMimeType } = req.body;
+      const numericCourseId = Number(courseId);
+      if (!numericCourseId || Number.isNaN(numericCourseId)) {
+        return res.status(400).json({ error: 'Please select or create a course before summarizing a lecture.' });
+      }
 
+      // Lecture summary is independent from attendance sessions and Q&A
       const summary = await llmService.generateLectureSummary({
-        courseId: Number(courseId),
-        sessionId: sessionId ? Number(sessionId) : null,
+        courseId: numericCourseId,
+        sessionId: null,
         title,
         transcript,
-        liveQuestions: sessionQuestions
+        mediaBase64: mediaBase64 || null,
+        mediaMimeType: mediaMimeType || null
       });
-      res.json({ summary });
+      res.json({ summary, aiProvider: summary?.ai_provider || llmService.lastProvider || 'local-fallback' });
     } catch (err) {
       res.status(400).json({ error: err.message });
     }

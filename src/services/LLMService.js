@@ -2,38 +2,77 @@ class LLMService {
   constructor(dbManager, apiKey = process.env.GEMINI_API_KEY) {
     this.db = dbManager ? dbManager.getDb() : null;
     this.apiKey = apiKey && !apiKey.startsWith('your-') ? apiKey : '';
+    this.lastProvider = null;
   }
 
   /**
-   * Calls Google Gemini 2.5 Flash REST API if GEMINI_API_KEY is configured; otherwise returns null so caller uses deterministic analytical engine.
+   * Calls Google Gemini REST API if GEMINI_API_KEY is configured; otherwise returns null so caller uses deterministic analytical engine.
+   * Supports text prompts, image base64, and audio/video media base64 with automatic model fallback and timeout protection.
    */
-  async _callGemini(promptText, imageBase64 = null) {
-    if (!this.apiKey) return null;
-    try {
-      const parts = [{ text: promptText }];
-      if (imageBase64) {
-        const cleanBase64 = imageBase64.replace(/^data:image\/[a-zA-Z]+;base64,/, '');
-        parts.push({
-          inline_data: {
-            mime_type: 'image/jpeg',
-            data: cleanBase64
-          }
-        });
-      }
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${this.apiKey}`;
-      const resp = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts }]
-        })
-      });
-      if (!resp.ok) return null;
-      const data = await resp.json();
-      return data?.candidates?.[0]?.content?.parts?.[0]?.text || null;
-    } catch {
+  async _callGemini(promptText, imageBase64 = null, mediaAttachment = null) {
+    if (!this.apiKey) {
+      this.lastProvider = 'local-fallback';
       return null;
     }
+
+    const parts = [{ text: promptText }];
+    if (imageBase64) {
+      const cleanBase64 = imageBase64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '');
+      parts.push({
+        inline_data: {
+          mime_type: 'image/jpeg',
+          data: cleanBase64
+        }
+      });
+    }
+    if (mediaAttachment && mediaAttachment.data) {
+      const cleanMedia = mediaAttachment.data.replace(/^data:[^;]+;base64,/, '');
+      parts.push({
+        inline_data: {
+          mime_type: mediaAttachment.mimeType || 'audio/webm',
+          data: cleanMedia
+        }
+      });
+    }
+
+    const candidateModels = [
+      'gemini-3.5-flash-lite',
+      'gemini-3.1-flash-lite',
+      'gemini-flash-lite-latest',
+      'gemini-3.8-flash'
+    ];
+
+    const hasMediaPayload = Boolean(mediaAttachment && mediaAttachment.data);
+    const timeoutMs = hasMediaPayload ? 120000 : 25000;
+
+    for (const model of candidateModels) {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${this.apiKey}`;
+        const resp = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts }]
+          }),
+          signal: controller.signal
+        });
+        clearTimeout(timeoutId);
+        if (!resp.ok) continue;
+        const data = await resp.json();
+        const text = data?.candidates?.[0]?.content?.parts?.find((p) => p.text)?.text || null;
+        if (text) {
+          this.lastProvider = `google-gemini (${model})`;
+          return text;
+        }
+      } catch {
+        clearTimeout(timeoutId);
+      }
+    }
+
+    this.lastProvider = 'local-fallback';
+    return null;
   }
 
   /**
@@ -60,75 +99,100 @@ class LLMService {
   }
 
   /**
-   * Generates a structured lecture summary from a live recording transcript or uploaded file,
-   * automatically integrating live Q&A questions asked during the session.
+   * Generates a structured lecture summary directly from a live recording, uploaded audio/video file, or transcript.
+   * Standalone from attendance sessions and Q&A unless liveQuestions are explicitly provided.
    * Saved initially as a Draft (`is_published = 0`) for the lecturer to review/edit before publishing to students.
    */
-  async generateLectureSummary({ courseId, sessionId, title, transcript, liveQuestions = [] }) {
-    if (!transcript || !transcript.trim()) {
-      throw new Error('Lecture transcript or recording content is required.');
+  async generateLectureSummary({
+    courseId,
+    sessionId = null,
+    title,
+    transcript,
+    mediaBase64 = null,
+    mediaMimeType = null,
+    liveQuestions = []
+  }) {
+    const cleanedTranscript = (transcript || '')
+      .replace(/^\[Uploaded Media Recording:[^\]]*\]\s*/i, '')
+      .trim();
+    const hasTranscript = Boolean(cleanedTranscript);
+    const hasMedia = Boolean(mediaBase64 && mediaBase64.trim());
+    if (!hasTranscript && !hasMedia) {
+      throw new Error('Lecture recording (audio/video) or transcript text is required.');
     }
 
-    const questionBullets =
-      liveQuestions.length > 0
-        ? liveQuestions
-            .map(
-              (q, i) =>
-                `- **Q${i + 1} (${q.display_author || 'Student'}):** *"${q.content}"*${
-                  q.lecturer_reply ? `\n  - **Lecturer Answer:** ${q.lecturer_reply}` : ' *(Answered live in class)*'
-                }`
-            )
-            .join('\n')
-        : '- No student questions were logged during this session.';
+    const effectiveTranscript = hasTranscript
+      ? cleanedTranscript
+      : '[Audio/Video Lecture Recording]';
 
-    const prompt = `You are an expert university teaching assistant. Summarize the following lecture recording transcript clearly in Markdown.
-Lecture Title: ${title}
-Transcript:
-${transcript}
+    const hasExplicitQuestions = Array.isArray(liveQuestions) && liveQuestions.length > 0;
+    const questionBullets = hasExplicitQuestions
+      ? liveQuestions
+        .map(
+          (q, i) =>
+            `- **Q${i + 1} (${q.display_author || 'Student'}):** *"${q.content}"*${q.lecturer_reply ? `\n  - **Lecturer Answer:** ${q.lecturer_reply}` : ''
+            }`
+        )
+        .join('\n')
+      : '';
 
-Live Questions Asked During Class:
-${questionBullets}
+    const prompt = hasMedia
+      ? `אתה עוזר הוראה אקדמי מומחה. הקשב היטב להקלטת השמע המצורפת מההרצאה/התרגול וכתוב סיכום מקיף, מדויק ומפורט בעברית (בפורמט Markdown נקי) של התוכן האמיתי שנאמר בהקלטה בלבד.
+חשוב מאוד:
+- אל תנחש ואל תמציא נושאים רק לפי שם הקובץ או הכותרת. סכם אך ורק את הדברים שנאמרים בפועל בהקלטת השמע${hasTranscript ? ' ובתמלול המצורף' : ''}!
+- צטט והסבר את ההגדרות, הנוסחאות, הדוגמאות, התרגילים והשלבים שהמרצה או המתרגל מסביר בהקלטה.
+${hasTranscript ? `\nהערות / תמלול נוסף:\n${cleanedTranscript}\n` : ''}
+בנה את הסיכום במבנה ברור ונוח לקריאה (השתמש בכותרות Markdown מסוג \`###\` ללא מספרים כפולים, ובסימון מתמטי תקני של LaTeX עטוף ב-\`$...$\`):
+### 1. תקציר ההרצאה / התרגול
+### 2. נושאים מרכזיים, הגדרות ומושגים שהוסברו בהקלטה
+### 3. דוגמאות, פיתוחים ופתרון תרגילים מתוך ההקלטה
+### 4. נקודות חשובות לסיכום`
+      : `אתה עוזר הוראה אקדמי מומחה. סכם את תוכן ההרצאה הבא באופן מקיף, מדויק וברור בפורמט Markdown (בשפת הטקסט או בעברית):
+כותרת: ${title || 'סיכום הרצאה'}
+תוכן ההרצאה:
+${cleanedTranscript}
+${hasExplicitQuestions ? `\nשאלות שעלו:\n${questionBullets}\n` : ''}
+בנה את הסיכום במבנה ברור (כותרות \`###\`):
+### 1. תקציר ההרצאה
+### 2. נושאים מרכזיים ומושגי יסוד
+### 3. דוגמאות ונקודות חשובות לסיכום`;
 
-Include sections:
-1. ### Executive Summary
-2. ### Core Concepts & Technical Takeaways
-3. ### Classroom Q&A Highlights Integrated
-4. ### Action Items & Next Lecture Preparation`;
+    const mediaAttachment = hasMedia
+      ? { data: mediaBase64, mimeType: mediaMimeType || 'audio/wav' }
+      : null;
 
-    let summaryMarkdown = await this._callGemini(prompt);
+    let summaryMarkdown = await this._callGemini(prompt, null, mediaAttachment);
 
     if (!summaryMarkdown) {
-      const sentences = transcript
+      const sentences = effectiveTranscript
         .split(/(?<=[.?!])\s+|\n+/)
         .map((s) => s.trim())
         .filter((s) => s.length > 12);
 
       const corePoints =
         sentences.length > 0
-          ? sentences.slice(0, 5).map((s) => `- ${s}`).join('\n')
-          : `- ${transcript.trim()}`;
+          ? sentences.slice(0, 6).map((s) => `- ${s}`).join('\n')
+          : `- ${effectiveTranscript}`;
 
-      summaryMarkdown = `### Executive Summary
-This lecture (**${title || 'Classroom Lecture'}**) covered key concepts from the recorded session and integrated live student discussions.
+      summaryMarkdown = `### תקציר ההרצאה
+סיכום מובנה עבור **${title || 'הרצאה מוקלטת'}**.
 
-### Core Concepts & Technical Takeaways
-${corePoints}
-
-### Classroom Q&A Highlights Integrated
-${questionBullets}
-
-### Action Items & Next Steps
-- Review the summarized principles above and complete the active course assignment before the due date.`;
+### נושאים מרכזיים ונקודות עיקריות
+${corePoints}${hasExplicitQuestions
+          ? `\n\n### שאלות ודיונים\n${questionBullets}`
+          : ''
+        }`;
     }
 
     if (!this.db) {
       return {
         course_id: courseId,
-        session_id: sessionId,
+        session_id: null,
         title: title || 'Lecture Summary',
-        raw_transcript: transcript,
+        raw_transcript: effectiveTranscript,
         summary_markdown: summaryMarkdown,
-        is_published: false
+        is_published: false,
+        ai_provider: this.lastProvider || 'local-fallback'
       };
     }
 
@@ -137,9 +201,16 @@ ${questionBullets}
         INSERT INTO lecture_summaries (course_id, session_id, title, raw_transcript, summary_markdown, is_published)
         VALUES (?, ?, ?, ?, ?, 0)
       `)
-      .run(courseId, sessionId || null, title || `Lecture Summary (${new Date().toLocaleDateString()})`, transcript.trim(), summaryMarkdown);
+      .run(
+        courseId,
+        null,
+        title || `Lecture Summary (${new Date().toLocaleDateString()})`,
+        effectiveTranscript,
+        summaryMarkdown
+      );
 
-    return this.getSummaryById(Number(res.lastInsertRowid));
+    const saved = this.getSummaryById(Number(res.lastInsertRowid));
+    return saved ? { ...saved, ai_provider: this.lastProvider || 'local-fallback' } : null;
   }
 
   getSummaryById(summaryId) {
@@ -224,8 +295,8 @@ Respond in JSON with keys: "review" (detailed Markdown review of the student's w
     const avgPeerContentLen =
       peerCount > 0
         ? Math.round(
-            peerSubmissions.reduce((acc, p) => acc + (p.content || '').length, 0) / peerCount
-          )
+          peerSubmissions.reduce((acc, p) => acc + (p.content || '').length, 0) / peerCount
+        )
         : 0;
 
     const mentionsOOP = /class|service|uml|sequence|solid|pattern|socket|sqlite|test/i.test(
@@ -239,16 +310,14 @@ Respond in JSON with keys: "review" (detailed Markdown review of the student's w
 
     const llmReview = `### Deep Architectural & Implementation Review
 - **Submission Artifact Analyzed**: ${hasRepo ? `GitHub Repository (\`${targetSubmission.repo_url}\`)` : 'Direct Code/Document Upload'}${targetSubmission.file_name ? ` + File \`${targetSubmission.file_name}\`` : ''}.
-- **Design & Requirements Alignment**: ${
-      mentionsOOP
+- **Design & Requirements Alignment**: ${mentionsOOP
         ? 'Strong alignment with Object-Oriented Design principles, service encapsulation, and software engineering documentation.'
         : 'Covers functional basics, though explicit OOP service separation and UML traceability can be expanded.'
-    }
-- **Code & Documentation Depth**: Analyzed ${contentLen} characters of technical specification/code. ${
-      hasRepo
+      }
+- **Code & Documentation Depth**: Analyzed ${contentLen} characters of technical specification/code. ${hasRepo
         ? 'Repository structure follows modular full-stack conventions.'
         : 'Consider attaching a structured README or repository link for full CI verification.'
-    }`;
+      }`;
 
     const llmComparison =
       peerCount === 0
@@ -259,11 +328,10 @@ Respond in JSON with keys: "review" (detailed Markdown review of the student's w
 - **Cohort Ranking & Completeness**: Compared against **${peerCount}** other student submission(s) currently in the system:
   - **Repository & Deliverable Coverage**: ${hasRepo ? `Your submission includes a GitHub repository (shared by ${peersWithRepo}/${peerCount} peers).` : `${peersWithRepo} of your ${peerCount} peers included a full GitHub repository link, whereas your submission provided direct text/file content only.`}
   - **Specification Detail vs. Class Average**: Your submission length/detail (${contentLen} chars) is **${contentLen >= avgPeerContentLen ? 'above' : 'slightly more concise than'}** the current peer average (${avgPeerContentLen} chars).
-- **Architectural Differentiation**: ${
-            mentionsOOP
-              ? 'Your work explicitly addresses modular service classes and design artifacts, outperforming peer submissions that used monolithic single-file handlers.'
-              : 'Several peer submissions included explicit UML sequence interactions and automated unit test assertions (`node --test`) — adding these will raise your score into the top decile.'
-          }`;
+- **Architectural Differentiation**: ${mentionsOOP
+          ? 'Your work explicitly addresses modular service classes and design artifacts, outperforming peer submissions that used monolithic single-file handlers.'
+          : 'Several peer submissions included explicit UML sequence interactions and automated unit test assertions (`node --test`) — adding these will raise your score into the top decile.'
+        }`;
 
     return {
       llm_review: llmReview,
