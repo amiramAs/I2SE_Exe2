@@ -264,7 +264,7 @@
                   <input type="file" id="classroomPhotoInput" accept="image/*" capture="environment" hidden />
                 </label>
                 <button id="btnOpenLiveWebcam" class="btn btn-outline">🎥 Camera</button>
-                <button id="btnTogglePhotoPreview" class="btn btn-outline hidden">🖼️ הצג תמונה (Show Photo)</button>
+                <button id="btnTogglePhotoPreview" class="btn btn-outline hidden">🖼️ Show Photo</button>
               </div>
 
               <div id="webcamContainer" class="webcam-box hidden">
@@ -424,9 +424,8 @@
               <div id="summaryProcessingStatus" class="summary-processing-box hidden" role="status" aria-live="polite">
                 <span class="gear-spinner" aria-hidden="true">⚙️</span>
                 <div class="summary-processing-text">
-                  <strong>הסיכום באמצע עיבוד... (Generating AI Lecture Summary)</strong>
-                  <small id="summaryProcessingSubtext">פונה לשירות ה-AI החיצוני (Google Gemini) לפענוח וסיכום תוכן
-                    ההקלטה, אנא המתן...</small>
+                  <strong>Generating AI Lecture Summary...</strong>
+                  <small id="summaryProcessingSubtext">Contacting Google Gemini AI to transcribe and summarize the lecture recording, please wait...</small>
                 </div>
               </div>
               <div id="summaryErrorAlert" class="alert alert-danger hidden mt-12"></div>

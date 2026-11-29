@@ -224,7 +224,7 @@ function createApp(dbPath) {
         !Number.isFinite(lng)
       ) {
         return res.status(400).json({
-          error: 'נדרש מיקום GPS אמיתי של המרצה כדי לפתוח שיעור (Lecturer GPS location is required).'
+          error: 'Real lecturer GPS location is required to start a live session.'
         });
       }
       const session = attendanceService.startSession(

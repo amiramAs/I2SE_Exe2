@@ -314,12 +314,12 @@ async function onSignedIn(user, token) {
       resBox.classList.remove('hidden');
       resBox.className = 'alert alert-info mt-12';
       resBox.innerHTML = `
-        <div dir="rtl" style="text-align:right">
-          📷 <strong>קוד ה-QR של השיעור נקלט בהצלחה!</strong><br/>
-          לחץ על הכפתור למטה כדי להקפיץ את אישור ה-GPS בדפדפן ולאמת נוכחות:
+        <div>
+          📷 <strong>Session QR Code Scanned!</strong><br/>
+          Tap the button below to trigger the browser GPS permission prompt and verify your attendance:
           <div style="margin-top:10px">
             <button type="button" class="btn btn-primary btn-block" onclick="window.retryGpsPopupAndCheckIn()">
-              📍 אשר מיקום GPS ואמת נוכחות כעת
+              📍 Allow GPS Location &amp; Confirm Attendance Now
             </button>
           </div>
         </div>
@@ -815,21 +815,21 @@ function buildGpsBlockedHelpHtml(errMessage, isAdmin = false) {
   const iosNote = isIosDevice()
     ? `
       <div style="margin-top:8px;font-size:0.85rem;background:rgba(255,255,255,0.65);padding:8px 10px;border-radius:8px;border:1px solid rgba(220,38,38,0.25)">
-        📱 <strong>משתמש אייפון (iPhone)? אם החלונית לא קופצת בלחיצה:</strong>
-        <ol style="margin:4px 18px 0 0;padding:0;line-height:1.45">
-          <li>ב-Safari לחץ על <strong>aA</strong> (או סמל המיקום בשורת הכתובת) &larr; <strong>הגדרות אתר (Website Settings)</strong> &larr; <strong>מיקום (Location)</strong> &larr; <strong>אפשר (Allow)</strong>.</li>
-          <li>או ב<strong>הגדרות האייפון (Settings)</strong> &larr; <strong>פרטיות ואבטחה (Privacy &amp; Security)</strong> &larr; <strong>שירותי מיקום (Location Services)</strong> &larr; ודא שהמיקום דלוק ושדפדפן <strong>Safari / Chrome</strong> מוגדר על <strong>"בעת השימוש" (While Using)</strong>.</li>
+        📱 <strong>Using an iPhone? If the popup does not appear when tapping below:</strong>
+        <ol style="margin:4px 0 0 18px;padding:0;line-height:1.45">
+          <li>In Safari, tap <strong>aA</strong> (or the site icon in the address bar) &rarr; <strong>Website Settings</strong> &rarr; <strong>Location</strong> &rarr; <strong>Allow</strong>.</li>
+          <li>Or open iPhone <strong>Settings</strong> &rarr; <strong>Privacy &amp; Security</strong> &rarr; <strong>Location Services</strong> &rarr; make sure Location Services is ON and <strong>Safari Websites / Chrome</strong> is set to <strong>While Using the App</strong>.</li>
         </ol>
       </div>
     `
     : '';
 
   return `
-    <div dir="rtl" style="text-align:right">
-      🚨 <strong>אימות ה-GPS נכשל:</strong> ${errMessage}
+    <div>
+      🚨 <strong>GPS Verification Failed:</strong> ${errMessage}
       <div style="margin-top:10px">
         <button type="button" class="btn btn-primary btn-block" onclick="${retryFn}">
-          🔄 בקש שוב הרשאת מיקום (הקפץ פופ-אפ GPS)
+          🔄 Request GPS Location Permission Again
         </button>
       </div>
       ${iosNote}
@@ -841,7 +841,7 @@ function getDeviceGpsPosition(timeoutMs = 10000) {
   return new Promise((resolve, reject) => {
     if (!('geolocation' in navigator)) {
       return reject(
-        new Error('הדפדפן שלך אינו תומך בשירותי מיקום (GPS / Geolocation אינו זמין בדפדפן זה).')
+        new Error('Your browser does not support GPS Geolocation.')
       );
     }
 
@@ -857,7 +857,7 @@ function getDeviceGpsPosition(timeoutMs = 10000) {
       if (!window.isSecureContext && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
         return reject(
           new Error(
-            'הגישה ל-GPS נחסמה על ידי הדפדפן כי החיבור אינו מאובטח (HTTP). יש לגשת דרך localhost או HTTPS, או לאפשר מיקום בהגדרות הדפדפן.'
+            'GPS access was blocked by the browser because this connection is not secure (HTTP). Please open the site via HTTPS or localhost.'
           )
         );
       }
@@ -865,23 +865,23 @@ function getDeviceGpsPosition(timeoutMs = 10000) {
         // PERMISSION_DENIED
         return reject(
           new Error(
-            'אין הרשאת גישה למיקום ה-GPS בדפדפן. לחץ על הכפתור למטה כדי להקפיץ שוב את חלונית האישור (Allow Location) או אשר גישה בהגדרות הדפדפן.'
+            'Location permission is currently blocked or not granted. Tap the button below to trigger the location permission prompt, or allow location access in your browser address bar / settings.'
           )
         );
       }
       if (err.code === 2) {
         // POSITION_UNAVAILABLE
         return reject(
-          new Error('לא ניתן לקרוא מיקום GPS מהמכשיר כעת. ודא ששירותי המיקום (Location Services) במכשירך מופעלים.')
+          new Error('Unable to read GPS location from your device right now. Please make sure Location Services are enabled on your device.')
         );
       }
       if (err.code === 3) {
         // TIMEOUT
         return reject(
-          new Error('תם הזמן לקבלת אות GPS מהמכשיר (Timeout). אנא ודא קליטת מיקום ונסה שוב.')
+          new Error('GPS signal request timed out. Please ensure location reception is enabled and try again.')
         );
       }
-      return reject(new Error(`שגיאה בקבלת מיקום GPS: ${err.message || 'שגיאה לא ידועה'}`));
+      return reject(new Error(`Could not obtain GPS location: ${err.message || 'Unknown error'}`));
     };
 
     // First attempt: high accuracy GPS. On iOS indoors, if high-accuracy fails with POSITION_UNAVAILABLE or TIMEOUT,
@@ -928,7 +928,7 @@ async function startLiveSessionWithGps() {
 
   const prevBtnText = startBtn.textContent;
   startBtn.disabled = true;
-  startBtn.textContent = '📡 מאתר מיקום GPS...';
+  startBtn.textContent = '📡 Locating GPS...';
 
   let lecturerGps;
   try {
@@ -940,7 +940,7 @@ async function startLiveSessionWithGps() {
       gpsErrorBox.innerHTML = buildGpsBlockedHelpHtml(gpsErr.message, true);
       gpsErrorBox.classList.remove('hidden');
     } else {
-      alert(`🚨 חסימת GPS: ${gpsErr.message}`);
+      alert(`🚨 GPS Blocked: ${gpsErr.message}`);
     }
     return;
   }
@@ -960,7 +960,7 @@ async function startLiveSessionWithGps() {
     const data = await res.json();
     if (!res.ok || data.error) {
       if (gpsErrorBox) {
-        gpsErrorBox.innerHTML = `🚨 <strong>שגיאה בפתיחת שיעור:</strong> ${data.error || 'Failed to start session'}`;
+        gpsErrorBox.innerHTML = `🚨 <strong>Failed to start session:</strong> ${data.error || 'Failed to start session'}`;
         gpsErrorBox.classList.remove('hidden');
       }
       return;
@@ -2124,7 +2124,7 @@ function setSummaryProcessingState(isProcessing, subtext = null) {
   if (btn) {
     btn.disabled = isProcessing;
     btn.innerHTML = isProcessing
-      ? '<span class="gear-spinner" style="font-size:1.1rem">⚙️</span> הסיכום באמצע עיבוד...'
+      ? '<span class="gear-spinner" style="font-size:1.1rem">⚙️</span> Generating Summary...'
       : '✨ Summarize Lecture';
   }
 }
@@ -2382,27 +2382,27 @@ document.getElementById('lectureFileInput').addEventListener('change', async (e)
       state.recordedMediaMimeType = file.type || 'audio/webm';
       updateRecordedAudioPreview(
         ev.target.result,
-        `🎧 קובץ שמע מוכן לסיכום ב-Gemini AI (${file.name}, ${Math.max(1, Math.round(file.size / 1024))} KB)`
+        `🎧 Audio file ready for Gemini AI summary (${file.name}, ${Math.max(1, Math.round(file.size / 1024))} KB)`
       );
     };
     reader.readAsDataURL(file);
   } else {
     state.isExtractingAudio = true;
     try {
-      setSummaryProcessingState(true, `מחלץ ודוחס את ערוץ השמע מתוך הקובץ "${file.name}" (${Math.round(file.size / (1024 * 1024))} MB) לשליחה ל-Gemini...`);
+      setSummaryProcessingState(true, `Extracting and compressing audio track from "${file.name}" (${Math.round(file.size / (1024 * 1024))} MB) for Gemini AI...`);
       const extracted = await extractCompactWavFromMediaFile(file);
       state.recordedMediaBase64 = extracted.dataUrl;
       state.recordedMediaMimeType = extracted.mimeType;
       const mins = Math.floor(extracted.durationSec / 60);
       const secs = extracted.durationSec % 60;
-      const timeLabel = mins > 0 ? `${mins} דק' ו-${secs} שנ'` : `${extracted.durationSec} שניות`;
+      const timeLabel = mins > 0 ? `${mins}m ${secs}s` : `${extracted.durationSec}s`;
       updateRecordedAudioPreview(
         extracted.dataUrl,
-        `🎧 ערוץ השמע המלא חולץ מההקלטה (${timeLabel}, ${extracted.sizeKB} KB) — מוכן לשליחה ל-Gemini AI`
+        `🎧 Full audio track extracted (${timeLabel}, ${extracted.sizeKB} KB) — ready for Gemini AI`
       );
     } catch (err) {
       console.warn('Audio extraction fallback:', err);
-      showSummaryAlert('error', `לא ניתן היה לחלץ שמע מקובץ הווידאו: ${err.message}`);
+      showSummaryAlert('error', `Could not extract audio from media file: ${err.message}`);
     } finally {
       state.isExtractingAudio = false;
       setSummaryProcessingState(false);
@@ -2423,7 +2423,7 @@ document.getElementById('btnGenerateSummary').addEventListener('click', async ()
   // Ensure a course exists (auto-create a default course if the lecturer hasn't created one yet)
   if (!state.activeCourseId) {
     try {
-      setSummaryProcessingState(true, 'יוצר קורס ברירת מחדל ומכין את הקריאה לשירות ה-AI...');
+      setSummaryProcessingState(true, 'Creating default course and preparing AI request...');
       const cRes = await fetch('/api/courses', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -2453,15 +2453,15 @@ document.getElementById('btnGenerateSummary').addEventListener('click', async ()
   if (!transcript && !state.recordedMediaBase64) {
     return showSummaryAlert(
       'error',
-      'לא נמצאה הקלטת שמע או תמלול לסיכום — אנא הקלט הרצאה, העלה קובץ הקלטה/וידאו (המתן לסיום חילוץ השמע) או הקלד טקסט.'
+      'No audio recording or transcript found — please record a lecture, upload an audio/video file, or enter a transcript.'
     );
   }
 
   setSummaryProcessingState(
     true,
     state.recordedMediaBase64
-      ? 'מעלה את הקלטת השמע לשירות Google Gemini לפענוח וסיכום תוכן ההרצאה (פעולה זו עשויה להימשך כ-15–30 שניות)...'
-      : 'פונה לשירות ה-AI החיצוני (Google Gemini) לסיכום ההרצאה, אנא המתן...'
+      ? 'Uploading audio recording to Google Gemini AI for transcription & lecture summary (may take ~15-30 seconds)...'
+      : 'Contacting Google Gemini AI to summarize the lecture, please wait...'
   );
 
   try {
@@ -2478,7 +2478,7 @@ document.getElementById('btnGenerateSummary').addEventListener('click', async ()
     });
     const data = await res.json();
     if (!res.ok || data.error) {
-      showSummaryAlert('error', data.error || 'שגיאה ביצירת סיכום ההרצאה.');
+      showSummaryAlert('error', data.error || 'Failed to generate lecture summary.');
       return;
     }
 
@@ -2487,10 +2487,10 @@ document.getElementById('btnGenerateSummary').addEventListener('click', async ()
     renderAdminSummaries(sumListData.summaries || []);
 
     const providerLabel = data.aiProvider || 'AI';
-    showSummaryAlert('success', `✅ הסיכום הושלם בהצלחה באמצעות ${providerLabel} ונשמר כטיוטה לאישור המרצה!`);
+    showSummaryAlert('success', `✅ Summary generated via ${providerLabel} and saved as a draft for lecturer approval!`);
     refreshDashboard().catch((e) => console.warn('Dashboard refresh notice:', e));
   } catch (err) {
-    showSummaryAlert('error', `שגיאת תקשורת בעת יצירת הסיכום: ${err.message}`);
+    showSummaryAlert('error', `Network error while generating summary: ${err.message}`);
   } finally {
     setSummaryProcessingState(false);
   }
@@ -2571,7 +2571,7 @@ function renderAdminSummaries(summaries) {
           <strong>${s.title}</strong>
           <div class="row-actions">
             <button type="button" class="btn btn-sm btn-outline" onclick="toggleSummaryEditMode(${s.id})" id="btnToggleEditSummary_${s.id}">
-              ✏️ ערוך טקסט (Edit)
+              ✏️ Edit Text
             </button>
             <span class="status-badge ${s.is_published ? 'live' : 'closed'}">
               ${s.is_published ? '✅ PUBLISHED TO STUDENTS' : '📝 DRAFT (Only Lecturer Sees This)'}
@@ -2606,12 +2606,12 @@ window.toggleSummaryEditMode = function (summaryId) {
     previewEl.innerHTML = renderMarkdownAndMathHtml(textareaEl.value);
     textareaEl.classList.add('hidden');
     previewEl.classList.remove('hidden');
-    if (btnEl) btnEl.textContent = '✏️ ערוך טקסט (Edit)';
+    if (btnEl) btnEl.textContent = '✏️ Edit Text';
   } else {
     previewEl.classList.add('hidden');
     textareaEl.classList.remove('hidden');
     textareaEl.focus();
-    if (btnEl) btnEl.textContent = '👁️ תצוגה מעוצבת (Preview)';
+    if (btnEl) btnEl.textContent = '👁️ Preview';
   }
 };
 
@@ -2828,12 +2828,12 @@ async function performStudentCheckIn(qrTokenOverride = null) {
   const btn = document.getElementById('btnStudentCheckIn');
   resBox.classList.remove('hidden');
   resBox.className = 'alert alert-info mt-12';
-  resBox.innerHTML = '<div dir="rtl" style="text-align:right">📡 <strong>מאתר מיקום GPS אמיתי מהמכשיר...</strong> אנא לחץ <strong>"Allow / אפשר"</strong> בחלונית המיקום של הדפדפן.</div>';
+  resBox.innerHTML = '📡 <strong>Locating real device GPS...</strong> Please tap <strong>"Allow"</strong> on the browser location prompt.';
 
   const prevBtnText = btn ? btn.textContent : '';
   if (btn) {
     btn.disabled = true;
-    btn.textContent = '📡 קורא מיקום GPS...';
+    btn.textContent = '📡 Reading GPS...';
   }
 
   let studentGps;
@@ -2875,10 +2875,10 @@ async function performStudentCheckIn(qrTokenOverride = null) {
     const coordsText = `(${studentGps.lat.toFixed(5)}, ${studentGps.lng.toFixed(5)})`;
     if (c.verified) {
       resBox.className = 'alert alert-success mt-12';
-      resBox.innerHTML = `<div dir="rtl" style="text-align:right">✅ <strong>הנוכחות אומתה בהצלחה (QR + GPS)!</strong> מרחק ה-GPS שנמדד מהמרצה הוא <strong>${c.distance_meters}m</strong> (בתוך טווח הכיתה המותר: ${c.max_distance_meters}m) • נ.צ: ${coordsText}.</div>`;
+      resBox.innerHTML = `✅ <strong>Attendance Verified &amp; Enrolled (QR + GPS)!</strong> Measured GPS distance to lecturer is <strong>${c.distance_meters}m</strong> (within ${c.max_distance_meters}m classroom limit) • Coords: ${coordsText}.`;
     } else {
       resBox.className = 'alert alert-danger mt-12';
-      resBox.innerHTML = `<div dir="rtl" style="text-align:right">🚨 <strong>אימות קרבת GPS נכשל (${c.status})!</strong> המרחק שלך מהמרצה הוא <strong>${c.distance_meters}m</strong> (טווח מקסימלי מותר: ${c.max_distance_meters}m) • נ.צ: ${coordsText}.</div>`;
+      resBox.innerHTML = `🚨 <strong>GPS Proximity Failed (${c.status})!</strong> Your measured distance is <strong>${c.distance_meters}m</strong> from the lecturer (max allowed: ${c.max_distance_meters}m) • Coords: ${coordsText}.`;
     }
   } finally {
     if (btn) {

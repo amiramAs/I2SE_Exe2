@@ -186,7 +186,7 @@ class AttendanceService {
       !Number.isFinite(lat) ||
       !Number.isFinite(lng)
     ) {
-      throw new Error('נדרש מיקום GPS תקין של המכשיר כדי לאמת נוכחות (Real GPS coordinates are required).');
+      throw new Error('Valid device GPS coordinates are required to verify attendance.');
     }
 
     const distanceMeters = this.calculateHaversineDistance(
