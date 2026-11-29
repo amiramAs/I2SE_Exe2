@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "description": "Ex2: Vibe Coding & Deep Designing - LiveClass AI Web-Based Teaching Tool",
   "main": "src/server.js",
+  "engines": {
+    "node": ">=22.5.0"
+  },
   "scripts": {
     "start": "node --no-warnings src/server.js",
     "test": "node --no-warnings --test tests/system.test.js"
