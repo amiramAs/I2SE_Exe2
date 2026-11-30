@@ -51,11 +51,39 @@ class AttendanceService {
       .prepare(`
         SELECT c.*,
           (SELECT COUNT(*) FROM enrollments e WHERE e.course_id = c.id) AS enrolled_count,
-          (SELECT id FROM sessions s WHERE s.course_id = c.id AND s.is_active = 1 ORDER BY id DESC LIMIT 1) AS active_session_id
+          (SELECT id FROM sessions s WHERE s.course_id = c.id AND s.is_active = 1 ORDER BY id DESC LIMIT 1) AS active_session_id,
+          (SELECT qr_token FROM sessions s WHERE s.course_id = c.id AND s.is_active = 1 ORDER BY id DESC LIMIT 1) AS active_qr_token
         FROM courses c
         ORDER BY c.id ASC
       `)
       .all();
+  }
+
+  /**
+   * Normalizes a scanned QR input (supports raw token "SES-1-XXXX", "Token: SES-1-XXXX", or full URL "http://.../?qr=SES-1-XXXX&courseId=1")
+   */
+  extractQrToken(rawInput) {
+    if (!rawInput) return '';
+    let str = String(rawInput).trim();
+    if (/^token:\s*/i.test(str)) {
+      str = str.replace(/^token:\s*/i, '').trim();
+    }
+    if (str.includes('qr=')) {
+      try {
+        const qIndex = str.indexOf('?');
+        const queryStr = qIndex >= 0 ? str.slice(qIndex) : str;
+        const params = new URLSearchParams(queryStr);
+        const extracted = params.get('qr');
+        if (extracted) return extracted.trim();
+      } catch {
+        /* fall through */
+      }
+      const match = str.match(/[?&]qr=([^&#\s]+)/i);
+      if (match && match[1]) {
+        return decodeURIComponent(match[1]).trim();
+      }
+    }
+    return str;
   }
 
   /**
@@ -70,19 +98,230 @@ class AttendanceService {
       .get(courseId, studentId);
   }
 
-  startSession(courseId, title, lecturerLat = 32.1045, lecturerLng = 35.2075, maxDistanceMeters = 50) {
+  /**
+   * Immediately enrolls a student in the course associated with a scanned session QR token
+   * (even before or independent of GPS proximity check-in).
+   */
+  enrollStudentByQrToken(qrToken, studentId) {
+    if (!studentId) {
+      throw new Error('Valid studentId is required to enroll via QR code.');
+    }
+    const session = this.getSessionByToken(qrToken);
+    if (!session) {
+      throw new Error('No matching lecture session found for this QR code.');
+    }
+    const enrollment = this.enrollStudent(session.course_id, studentId);
+    const course = this.getCourseById(session.course_id);
+    const updatedSession = this.getSessionWithStats(session.id);
+    return {
+      enrolled: true,
+      enrollment,
+      course,
+      session: updatedSession
+    };
+  }
+
+  startSession(courseId, title, lecturerLat = 32.1045, lecturerLng = 35.2075, maxDistanceMeters = 50, gpsRequired = true) {
     // Deactivate prior active sessions for this course
     this.db.prepare('UPDATE sessions SET is_active = 0 WHERE course_id = ?').run(courseId);
 
     const qrToken = `SES-${courseId}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+    const safeLat = Number.isFinite(Number(lecturerLat)) ? Number(lecturerLat) : 32.1045;
+    const safeLng = Number.isFinite(Number(lecturerLng)) ? Number(lecturerLng) : 35.2075;
+    const safeRadius = Math.max(10, Math.min(5000, Number(maxDistanceMeters) || 50));
+    const gpsReqFlag = gpsRequired === false || gpsRequired === 0 ? 0 : 1;
+
     const res = this.db
       .prepare(`
-        INSERT INTO sessions (course_id, title, qr_token, lecturer_lat, lecturer_lng, max_distance_meters, is_active)
-        VALUES (?, ?, ?, ?, ?, ?, 1)
+        INSERT INTO sessions (course_id, title, qr_token, lecturer_lat, lecturer_lng, max_distance_meters, gps_required, lecturer_auto_centered, is_active)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 0, 1)
       `)
-      .run(courseId, title || `Live Lecture (${new Date().toLocaleDateString()})`, qrToken, lecturerLat, lecturerLng, maxDistanceMeters);
+      .run(courseId, title || `Live Lecture (${new Date().toLocaleDateString()})`, qrToken, safeLat, safeLng, safeRadius, gpsReqFlag);
 
     return this.getSessionWithStats(Number(res.lastInsertRowid));
+  }
+
+  /**
+   * Re-evaluates all non-manually-overridden attendance records for a session
+   * whenever lecturer GPS coordinates, max_distance_meters, or gps_required changes.
+   */
+  recalculateSessionAttendance(sessionId) {
+    const session = this.db.prepare('SELECT * FROM sessions WHERE id = ?').get(sessionId);
+    if (!session) return null;
+
+    const gpsRequired = session.gps_required !== 0;
+    const records = this.db.prepare('SELECT * FROM attendance WHERE session_id = ?').all(sessionId);
+
+    const updateStmt = this.db.prepare(`
+      UPDATE attendance
+      SET distance_meters = ?, status = ?
+      WHERE id = ?
+    `);
+
+    for (const rec of records) {
+      if (rec.manual_override) continue;
+
+      const hasCoords =
+        rec.student_lat !== null &&
+        rec.student_lat !== undefined &&
+        rec.student_lng !== null &&
+        rec.student_lng !== undefined &&
+        Number.isFinite(Number(rec.student_lat)) &&
+        Number.isFinite(Number(rec.student_lng));
+
+      const dist = hasCoords
+        ? this.calculateHaversineDistance(
+            session.lecturer_lat,
+            session.lecturer_lng,
+            Number(rec.student_lat),
+            Number(rec.student_lng)
+          )
+        : 0;
+
+      if (!gpsRequired) {
+        updateStmt.run(dist, 'PRESENT', rec.id);
+      } else if (hasCoords) {
+        const status = dist <= session.max_distance_meters ? 'PRESENT' : 'OUT_OF_RANGE';
+        updateStmt.run(dist, status, rec.id);
+      }
+    }
+
+    return this.getSessionWithStats(sessionId);
+  }
+
+  /**
+   * Allows changing the allowed GPS deviation radius (max_distance_meters) on an active session
+   */
+  updateSessionMaxDistance(sessionId, maxDistanceMeters) {
+    const radius = Math.max(10, Math.min(5000, Number(maxDistanceMeters) || 50));
+    this.db.prepare('UPDATE sessions SET max_distance_meters = ? WHERE id = ?').run(radius, sessionId);
+    return this.recalculateSessionAttendance(sessionId);
+  }
+
+  /**
+   * Allows the lecturer to toggle GPS location verification ON or OFF (e.g. during GPS jamming or in a shelter),
+   * falling back to QR + Classroom Photo Audit only.
+   */
+  setSessionGpsRequired(sessionId, gpsRequired) {
+    const flag = gpsRequired ? 1 : 0;
+    this.db.prepare('UPDATE sessions SET gps_required = ? WHERE id = ?').run(flag, sessionId);
+    return this.recalculateSessionAttendance(sessionId);
+  }
+
+  /**
+   * Automatic Lecturer PC GPS Calibration from Student Phone Cluster:
+   * Desktop/laptop browsers often resolve coarse Wi-Fi/ISP geolocation far from the actual classroom,
+   * whereas students' smartphones have accurate GPS.
+   * If at least 5 students have checked in with valid GPS coordinates, ALL checked-in students are clustered
+   * together within a tight area (<= 50m radius from their centroid), and the lecturer's recorded location is
+   * far from that cluster (> 50m), automatically snap the lecturer's location to the center of the students' cluster
+   * and re-verify all students in that cluster!
+   */
+  tryAutoCenterLecturerOnStudentCluster(sessionId, clusterRadiusMeters = 50, minStudentsForCluster = 5) {
+    const session = this.db.prepare('SELECT * FROM sessions WHERE id = ?').get(sessionId);
+    if (!session) return { centered: false };
+
+    const records = this.db
+      .prepare(`
+        SELECT * FROM attendance
+        WHERE session_id = ?
+          AND student_lat IS NOT NULL
+          AND student_lng IS NOT NULL
+      `)
+      .all(sessionId)
+      .filter((r) => Number.isFinite(Number(r.student_lat)) && Number.isFinite(Number(r.student_lng)));
+
+    if (records.length < minStudentsForCluster) {
+      return { centered: false, reason: `Need at least ${minStudentsForCluster} student GPS check-ins to form a cluster.` };
+    }
+
+    const centroidLat =
+      records.reduce((sum, r) => sum + Number(r.student_lat), 0) / records.length;
+    const centroidLng =
+      records.reduce((sum, r) => sum + Number(r.student_lng), 0) / records.length;
+
+    let maxStudentDistFromCentroid = 0;
+    for (const r of records) {
+      const d = this.calculateHaversineDistance(
+        centroidLat,
+        centroidLng,
+        Number(r.student_lat),
+        Number(r.student_lng)
+      );
+      if (d > maxStudentDistFromCentroid) maxStudentDistFromCentroid = d;
+    }
+
+    // All students must be within clusterRadiusMeters (50m) of the cluster center
+    if (maxStudentDistFromCentroid > clusterRadiusMeters) {
+      return {
+        centered: false,
+        reason: `Students are spread across ${maxStudentDistFromCentroid}m (exceeds ${clusterRadiusMeters}m cluster threshold).`
+      };
+    }
+
+    const lecturerDistFromCentroid = this.calculateHaversineDistance(
+      session.lecturer_lat,
+      session.lecturer_lng,
+      centroidLat,
+      centroidLng
+    );
+
+    // Only relocate if the lecturer's PC location is far from the students (> clusterRadiusMeters, or > max_distance_meters)
+    const farThreshold = Math.min(clusterRadiusMeters, session.max_distance_meters || clusterRadiusMeters);
+    if (lecturerDistFromCentroid <= farThreshold) {
+      return {
+        centered: false,
+        reason: 'Lecturer location is already close to the student cluster.'
+      };
+    }
+
+    this.db
+      .prepare('UPDATE sessions SET lecturer_lat = ?, lecturer_lng = ?, lecturer_auto_centered = 1 WHERE id = ?')
+      .run(centroidLat, centroidLng, sessionId);
+
+    this.recalculateSessionAttendance(sessionId);
+
+    return {
+      centered: true,
+      centroidLat,
+      centroidLng,
+      previousLecturerDistanceMeters: lecturerDistFromCentroid,
+      maxStudentClusterRadiusMeters: maxStudentDistFromCentroid,
+      studentCount: records.length
+    };
+  }
+
+  /**
+   * Manual / On-demand trigger for centering lecturer location on the students' GPS centroid
+   */
+  centerLecturerOnStudents(sessionId) {
+    const session = this.db.prepare('SELECT * FROM sessions WHERE id = ?').get(sessionId);
+    if (!session) throw new Error('Session not found');
+
+    const records = this.db
+      .prepare(`
+        SELECT * FROM attendance
+        WHERE session_id = ?
+          AND student_lat IS NOT NULL
+          AND student_lng IS NOT NULL
+      `)
+      .all(sessionId)
+      .filter((r) => Number.isFinite(Number(r.student_lat)) && Number.isFinite(Number(r.student_lng)));
+
+    if (records.length === 0) {
+      throw new Error('No student GPS coordinates available yet to compute a center point.');
+    }
+
+    const centroidLat =
+      records.reduce((sum, r) => sum + Number(r.student_lat), 0) / records.length;
+    const centroidLng =
+      records.reduce((sum, r) => sum + Number(r.student_lng), 0) / records.length;
+
+    this.db
+      .prepare('UPDATE sessions SET lecturer_lat = ?, lecturer_lng = ?, lecturer_auto_centered = 1 WHERE id = ?')
+      .run(centroidLat, centroidLng, sessionId);
+
+    return this.recalculateSessionAttendance(sessionId);
   }
 
   endSession(sessionId) {
@@ -91,7 +330,9 @@ class AttendanceService {
   }
 
   getSessionByToken(qrToken) {
-    return this.db.prepare('SELECT * FROM sessions WHERE qr_token = ?').get(qrToken);
+    const cleanToken = this.extractQrToken(qrToken);
+    if (!cleanToken) return null;
+    return this.db.prepare('SELECT * FROM sessions WHERE qr_token = ?').get(cleanToken);
   }
 
   getSessionWithStats(sessionId) {
@@ -169,57 +410,77 @@ class AttendanceService {
     if (!session) {
       throw new Error('No matching lecture session found.');
     }
+
+    // Auto-enroll the student in the course immediately upon scanning a valid session QR code
+    this.enrollStudent(session.course_id, studentId);
+
     if (!session.is_active) {
       throw new Error('This lecture session is closed and no longer accepting live check-ins.');
     }
 
-    // Auto-enroll the student in the course (First-Lecture QR scan or direct join)
-    this.enrollStudent(session.course_id, studentId);
+    const gpsRequired = session.gps_required !== 0;
+    const rawLat = studentLat !== undefined && studentLat !== null && studentLat !== '' ? Number(studentLat) : null;
+    const rawLng = studentLng !== undefined && studentLng !== null && studentLng !== '' ? Number(studentLng) : null;
+    const hasValidGps = rawLat !== null && rawLng !== null && Number.isFinite(rawLat) && Number.isFinite(rawLng);
 
-    const lat = Number(studentLat);
-    const lng = Number(studentLng);
-    if (
-      studentLat === undefined ||
-      studentLat === null ||
-      studentLng === undefined ||
-      studentLng === null ||
-      !Number.isFinite(lat) ||
-      !Number.isFinite(lng)
-    ) {
+    if (gpsRequired && !hasValidGps) {
       throw new Error('Valid device GPS coordinates are required to verify attendance.');
     }
 
-    const distanceMeters = this.calculateHaversineDistance(
-      session.lecturer_lat,
-      session.lecturer_lng,
-      lat,
-      lng
-    );
+    const lat = hasValidGps ? rawLat : null;
+    const lng = hasValidGps ? rawLng : null;
 
-    const isWithinRange = distanceMeters <= session.max_distance_meters;
-    const status = isWithinRange ? 'PRESENT' : 'OUT_OF_RANGE';
+    let distanceMeters = hasValidGps
+      ? this.calculateHaversineDistance(
+          session.lecturer_lat,
+          session.lecturer_lng,
+          lat,
+          lng
+        )
+      : 0;
+
+    let isWithinRange = !gpsRequired || distanceMeters <= session.max_distance_meters;
+    let status = isWithinRange ? 'PRESENT' : 'OUT_OF_RANGE';
 
     this.db
       .prepare(`
         INSERT INTO attendance (session_id, student_id, student_lat, student_lng, distance_meters, status, manual_override, checked_in_at)
         VALUES (?, ?, ?, ?, ?, ?, 0, datetime('now'))
         ON CONFLICT(session_id, student_id) DO UPDATE SET
-          student_lat = excluded.student_lat,
-          student_lng = excluded.student_lng,
+          student_lat = COALESCE(excluded.student_lat, attendance.student_lat),
+          student_lng = COALESCE(excluded.student_lng, attendance.student_lng),
           distance_meters = excluded.distance_meters,
           status = excluded.status,
           checked_in_at = datetime('now')
       `)
       .run(session.id, studentId, lat, lng, distanceMeters, status);
 
+    // Requirement C: If all checked-in students are clustered within a 50m radius and the lecturer's PC GPS is far away,
+    // automatically relocate the lecturer's coordinates to the center of the students' cluster and re-verify!
+    let autoCenterInfo = { centered: false };
+    if (hasValidGps) {
+      autoCenterInfo = this.tryAutoCenterLecturerOnStudentCluster(session.id, 50);
+    }
+
+    const updatedSession = this.getSessionWithStats(session.id);
+    const updatedRecord = (updatedSession.attendance_records || []).find((r) => r.student_id === Number(studentId));
+    if (updatedRecord) {
+      distanceMeters = updatedRecord.distance_meters;
+      status = updatedRecord.status;
+      isWithinRange = status === 'PRESENT';
+    }
+
     return {
-      session: this.getSessionWithStats(session.id),
+      session: updatedSession,
       checkIn: {
         session_id: session.id,
         course_id: session.course_id,
         student_id: studentId,
         distance_meters: distanceMeters,
-        max_distance_meters: session.max_distance_meters,
+        max_distance_meters: updatedSession.max_distance_meters,
+        gps_required: Boolean(updatedSession.gps_required !== 0),
+        lecturer_auto_centered: Boolean(updatedSession.lecturer_auto_centered),
+        auto_center_triggered: Boolean(autoCenterInfo.centered),
         status,
         verified: isWithinRange
       }

@@ -136,6 +136,27 @@ describe('LiveClass AI — End-to-End Software Components & OOP Classes Verifica
         }),
       /GPS/
     );
+
+    // Scanning a QR code (or full QR URL) for a new course the student is NOT enrolled in immediately auto-enrolls them
+    const secondCourse = attendanceService.createCourse(
+      lecturer.id,
+      'CS-210',
+      'Operating Systems',
+      'Kernel & Concurrency'
+    );
+    const secondSession = attendanceService.startSession(secondCourse.id, 'OS Lecture 1', 32.1045, 35.2075, 50);
+    const fullQrUrl = `http://localhost:3000/?qr=${encodeURIComponent(secondSession.qr_token)}&courseId=${secondCourse.id}`;
+
+    const enrollViaQr = attendanceService.enrollStudentByQrToken(fullQrUrl, student1.id);
+    assert.equal(enrollViaQr.enrolled, true);
+    assert.equal(enrollViaQr.course.id, secondCourse.id);
+    assert.equal(
+      attendanceService.getCoursesForUser(student1.id, 'STUDENT').some((c) => c.id === secondCourse.id),
+      true,
+      'Student 1 should be auto-enrolled in the second course immediately upon QR scan'
+    );
+    // Clean up second course enrollment so subsequent tests see the expected 1 course for student1
+    userManagementService.unenrollUser(student1.id, secondCourse.id);
   });
 
   test('TC-ATT-04..05: AttendanceService detects Mobile Admin Photo Headcount discrepancy, supports manual edit, student history filter, and CSV export', () => {
@@ -407,5 +428,88 @@ describe('LiveClass AI — End-to-End Software Components & OOP Classes Verifica
     assert.equal(afterUnenroll.enrolledCourses.length, 0);
     const afterEnroll = userManagementService.enrollUser(student2.id, course.id);
     assert.equal(afterEnroll.enrolledCourses.length, 1);
+  });
+
+  test('TC-ATT-06..08: Configurable deviation radius, GPS disable bypass (shelter/jamming mode), and automatic lecturer centroid calibration from 5-student cluster', async () => {
+    const clusterCourse = attendanceService.createCourse(
+      lecturer.id,
+      'CS-305',
+      'Location Calibration & Shelter Mode Test',
+      'Testing 5-student cluster centroid and GPS bypass'
+    );
+
+    // Ensure we have 5 distinct student accounts for the 5-student cluster threshold
+    const extraStudents = [];
+    for (let i = 3; i <= 5; i++) {
+      const stu = await authService.authenticateGoogleUser({
+        email: `student.${i}@msmail.ariel.ac.il`,
+        name: `Student ${i}`
+      });
+      extraStudents.push(stu);
+    }
+    const fiveStudents = [student1, student2, ...extraStudents];
+
+    // Start a session where the Lecturer's PC resolved inaccurate Wi-Fi coordinates (~2.5km away from the classroom)
+    // while students' smartphones are together inside the classroom (within a 50m radius)
+    const sessionCluster = attendanceService.startSession(
+      clusterCourse.id,
+      'Lecture 1: Location Calibration & Shelter Mode',
+      32.1250, // Inaccurate PC location far from classroom
+      35.2300,
+      50
+    );
+
+    // 1. First 4 students check in at real classroom location (~10-15m apart around 32.1045, 35.2075)
+    // -> Still OUT_OF_RANGE because fewer than 5 students have checked in
+    const offsets = [
+      [0.00000, 0.00000],
+      [0.00005, 0.00004],
+      [-0.00004, 0.00005],
+      [0.00003, -0.00004],
+      [-0.00005, -0.00003]
+    ];
+
+    for (let i = 0; i < 4; i++) {
+      const check = attendanceService.checkInStudent({
+        qrToken: sessionCluster.qr_token,
+        studentId: fiveStudents[i].id,
+        studentLat: 32.10450 + offsets[i][0],
+        studentLng: 35.20750 + offsets[i][1]
+      });
+      assert.equal(check.checkIn.auto_center_triggered, false, `Should not auto-center with only ${i + 1} students`);
+      assert.equal(check.checkIn.status, 'OUT_OF_RANGE');
+    }
+
+    // 2. 5th student checks in inside the same classroom (<50m radius cluster).
+    // Now 5 students are clustered within <= 50m of each other while the lecturer is far away ->
+    // Lecturer's location automatically relocates to the center of the 5 students, and ALL 5 students become PRESENT!
+    const fifthCheck = attendanceService.checkInStudent({
+      qrToken: sessionCluster.qr_token,
+      studentId: fiveStudents[4].id,
+      studentLat: 32.10450 + offsets[4][0],
+      studentLng: 35.20750 + offsets[4][1]
+    });
+    assert.equal(fifthCheck.checkIn.auto_center_triggered, true);
+    assert.equal(fifthCheck.checkIn.lecturer_auto_centered, true);
+    assert.equal(fifthCheck.checkIn.status, 'PRESENT');
+    assert.equal(fifthCheck.session.present_count, 5, 'All 5 clustered students should now be marked PRESENT');
+
+    // 3. Configurable deviation radius: Lecturer expands radius to 150m dynamically
+    const expanded = attendanceService.updateSessionMaxDistance(sessionCluster.id, 150);
+    assert.equal(expanded.max_distance_meters, 150);
+
+    // 4. Disable GPS requirement (e.g., shelter / GPS jamming) -> students can check in even without GPS coordinates
+    const bypassSession = attendanceService.setSessionGpsRequired(sessionCluster.id, false);
+    assert.equal(bypassSession.gps_required, 0);
+
+    const noGpsCheckIn = attendanceService.checkInStudent({
+      qrToken: sessionCluster.qr_token,
+      studentId: student1.id,
+      studentLat: null,
+      studentLng: null
+    });
+    assert.equal(noGpsCheckIn.checkIn.verified, true);
+    assert.equal(noGpsCheckIn.checkIn.status, 'PRESENT');
+    assert.equal(noGpsCheckIn.checkIn.gps_required, false);
   });
 });

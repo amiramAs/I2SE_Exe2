@@ -298,7 +298,20 @@
               </div>
               <span id="lecturerGpsDisplay" class="text-muted"></span>
             </div>
-            <div class="row-actions session-launch-bar">
+            <div class="row-actions session-launch-bar" style="flex-wrap:wrap;gap:8px">
+              <label for="newSessionRadius" class="text-muted" style="font-size:0.85rem;font-weight:600;display:flex;align-items:center;gap:6px">
+                <span>📏 Radius (m):</span>
+                <input type="number" id="newSessionRadius" value="60" min="10" max="5000" style="width:78px"
+                  title="Allowed GPS Deviation Radius in Meters" />
+              </label>
+              <button type="button" id="btnToggleGpsRequirement" class="btn btn-sm btn-outline hidden"
+                title="Disable GPS location requirement (e.g., shelter or GPS jamming) and verify by QR &amp; classroom photo only">
+                🛰️ Disable Location (Photo Only)
+              </button>
+              <button type="button" id="btnCenterOnStudents" class="btn btn-sm btn-outline hidden"
+                title="Relocate lecturer coordinates to the center of checked-in students">
+                🎯 Center on Students
+              </button>
               <button id="btnStartSession" class="btn btn-primary">▶ Start Class</button>
               <button id="btnEndSession" class="btn btn-danger hidden">⏹ End Class</button>
             </div>

@@ -304,6 +304,59 @@ async function handleGoogleCredential(response) {
   }
 }
 
+function extractClientQrToken(rawInput) {
+  if (!rawInput) return '';
+  let str = String(rawInput).trim();
+  if (/^token:\s*/i.test(str)) {
+    str = str.replace(/^token:\s*/i, '').trim();
+  }
+  if (str.includes('qr=')) {
+    try {
+      const qIndex = str.indexOf('?');
+      const queryStr = qIndex >= 0 ? str.slice(qIndex) : str;
+      const params = new URLSearchParams(queryStr);
+      const extracted = params.get('qr');
+      if (extracted) return extracted.trim();
+    } catch {
+      /* fall through */
+    }
+    const match = str.match(/[?&]qr=([^&#\s]+)/i);
+    if (match && match[1]) {
+      return decodeURIComponent(match[1]).trim();
+    }
+  }
+  return str;
+}
+
+async function enrollStudentViaQrToken(rawQrToken) {
+  const cleanToken = extractClientQrToken(rawQrToken);
+  if (!cleanToken || !state.user) return null;
+  try {
+    const res = await fetch('/api/attendance/enroll-qr', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        qrToken: cleanToken,
+        studentId: state.user.id
+      })
+    });
+    const data = await res.json();
+    if (!res.ok || data.error) {
+      return { error: data.error || 'Could not enroll via QR code.' };
+    }
+    if (data.course && data.course.id) {
+      state.activeCourseId = Number(data.course.id);
+      state.showCoursesScreen = false;
+    }
+    if (data.session) {
+      state.activeSession = data.session;
+    }
+    return data;
+  } catch (err) {
+    return { error: err.message };
+  }
+}
+
 async function onSignedIn(user, token) {
   state.user = user;
   if (token) localStorage.setItem('liveclass_token', token);
@@ -312,19 +365,68 @@ async function onSignedIn(user, token) {
   // Auto-request OS Push Notification permission so lecturer and students receive OS pushes out of the box
   ensureNotificationPermission(true);
 
+  // If the student scanned a lecture QR code link (?qr=...), immediately enroll them in that course
+  // BEFORE refreshDashboard() so the course appears in their enrolled courses and opens directly!
+  let autoEnrollResult = null;
+  if (state.pendingQrToken && state.user.role === 'STUDENT') {
+    autoEnrollResult = await enrollStudentViaQrToken(state.pendingQrToken);
+  }
+
   await refreshDashboard();
 
-  // If student scanned a QR link, show a prominent prompt button rather than firing geolocation without a direct tap
-  // (iOS Safari/Chrome blocks geolocation popups that are not triggered inside a direct synchronous user tap!)
+  // If student scanned a QR link, either complete check-in automatically (if GPS is not required or already granted)
+  // or show a prominent prompt button for the browser GPS permission popup.
   if (state.pendingQrToken && state.user.role === 'STUDENT') {
+    if (autoEnrollResult && autoEnrollResult.error) {
+      const resBox = document.getElementById('studentCheckInResult');
+      if (resBox) {
+        resBox.classList.remove('hidden');
+        resBox.className = 'alert alert-danger mt-12';
+        resBox.textContent = `❌ ${autoEnrollResult.error}`;
+      }
+      showInAppPushToast('❌ QR Scan Error', autoEnrollResult.error, 'urgent');
+      return;
+    }
+
+    const enrolledCourse = autoEnrollResult?.course;
+    const courseLabel = enrolledCourse ? `${enrolledCourse.code} — ${enrolledCourse.name}` : 'Course';
+    if (enrolledCourse) {
+      showInAppPushToast(
+        `✅ Enrolled in ${enrolledCourse.code}!`,
+        `You have been automatically enrolled in "${courseLabel}" via the lecture QR code.`,
+        'reply'
+      );
+    }
+
+    const gpsRequired = !state.activeSession || state.activeSession.gps_required !== 0;
+    if (!gpsRequired) {
+      await performStudentCheckIn(state.pendingQrToken);
+      return;
+    }
+
+    // If browser geolocation permission is already granted, we can check in automatically right away
+    let geoAlreadyGranted = false;
+    if (navigator.permissions && typeof navigator.permissions.query === 'function') {
+      try {
+        const permStatus = await navigator.permissions.query({ name: 'geolocation' });
+        geoAlreadyGranted = permStatus && permStatus.state === 'granted';
+      } catch {
+        geoAlreadyGranted = false;
+      }
+    }
+    if (geoAlreadyGranted) {
+      await performStudentCheckIn(state.pendingQrToken);
+      return;
+    }
+
     const resBox = document.getElementById('studentCheckInResult');
     if (resBox) {
       resBox.classList.remove('hidden');
       resBox.className = 'alert alert-info mt-12';
       resBox.innerHTML = `
         <div>
-          📷 <strong>Session QR Code Scanned!</strong><br/>
-          Tap the button below to trigger the browser GPS permission prompt and verify your attendance:
+          ✅ <strong>Automatically Enrolled in ${escapeCourseHtml(courseLabel)}!</strong><br/>
+          Tap the button below to trigger the browser GPS permission prompt and verify your classroom attendance:
           <div style="margin-top:10px">
             <button type="button" class="btn btn-primary btn-block" onclick="window.retryGpsPopupAndCheckIn()">
               📍 Allow GPS Location &amp; Confirm Attendance Now
@@ -554,8 +656,19 @@ async function refreshDashboard() {
   state.courses = cData.courses || [];
   state.allCourses = cData.allCourses || [];
 
-  const listToUse = state.courses.length > 0 ? state.courses : state.allCourses;
-  if (!state.activeCourseId || !listToUse.some((c) => c.id === state.activeCourseId)) {
+  const listToUse =
+    state.user.role === 'ADMIN'
+      ? state.courses.length > 0
+        ? state.courses
+        : state.allCourses
+      : state.courses;
+
+  const preservePendingCourse =
+    (state.pendingQrToken || state.pendingPollId) &&
+    state.activeCourseId &&
+    state.allCourses.some((c) => c.id === state.activeCourseId);
+
+  if (!preservePendingCourse && (!state.activeCourseId || !listToUse.some((c) => c.id === state.activeCourseId))) {
     state.activeCourseId = listToUse[0]?.id || null;
   }
 
@@ -564,7 +677,10 @@ async function refreshDashboard() {
   if (listToUse.length === 0) {
     const opt = document.createElement('option');
     opt.value = '';
-    opt.textContent = 'No Courses Yet — Click "+ Course" ➡️';
+    opt.textContent =
+      state.user.role === 'ADMIN'
+        ? 'No Courses Yet — Click "+ New" ➡️'
+        : 'No Enrolled Courses — Scan QR';
     courseSelect.appendChild(opt);
   } else {
     if (state.showCoursesScreen) {
@@ -810,13 +926,20 @@ async function loadAdminCourseData() {
 // --- 4.1 Live Session QR, GPS & Photo Audit ---
 function renderAdminSessionAndPhotoAudit(session) {
   const statusBadge = document.getElementById('sessionStatusBadge');
+  const btnStart = document.getElementById('btnStartSession');
   const btnEnd = document.getElementById('btnEndSession');
+  const btnToggleGps = document.getElementById('btnToggleGpsRequirement');
+  const btnCenterStudents = document.getElementById('btnCenterOnStudents');
+  const radiusInput = document.getElementById('newSessionRadius');
   const fraudBanner = document.getElementById('fraudAlertBanner');
 
   if (!session) {
     statusBadge.textContent = 'No Sessions Yet';
     statusBadge.className = 'status-badge closed';
+    btnStart.classList.remove('hidden');
     btnEnd.classList.add('hidden');
+    if (btnToggleGps) btnToggleGps.classList.add('hidden');
+    if (btnCenterStudents) btnCenterStudents.classList.add('hidden');
     fraudBanner.classList.add('hidden');
     state.hasUploadedPhoto = false;
     state.isPhotoPreviewOpen = false;
@@ -828,17 +951,45 @@ function renderAdminSessionAndPhotoAudit(session) {
     return;
   }
 
+  const gpsRequired = session.gps_required !== 0;
   statusBadge.textContent = session.is_active ? '🟢 LIVE SESSION ACTIVE' : '⚪ SESSION ENDED';
   statusBadge.className = `status-badge ${session.is_active ? 'live' : 'closed'}`;
+  btnStart.classList.toggle('hidden', Boolean(session.is_active));
   btnEnd.classList.toggle('hidden', !session.is_active);
+
+  if (radiusInput && document.activeElement !== radiusInput && session.max_distance_meters) {
+    radiusInput.value = session.max_distance_meters;
+  }
+
+  if (btnToggleGps) {
+    btnToggleGps.classList.toggle('hidden', !session.is_active);
+    if (gpsRequired) {
+      btnToggleGps.textContent = '🛰️ Disable Location (Photo Only)';
+      btnToggleGps.className = 'btn btn-sm btn-outline';
+    } else {
+      btnToggleGps.textContent = '📍 Re-enable GPS Location Check';
+      btnToggleGps.className = 'btn btn-sm btn-accent';
+    }
+  }
+
+  const hasStudentCoords = (session.attendance_records || []).some(
+    (r) => r.student_lat !== null && r.student_lat !== undefined && r.student_lng !== null && r.student_lng !== undefined
+  );
+  if (btnCenterStudents) {
+    btnCenterStudents.classList.toggle('hidden', !session.is_active || !hasStudentCoords);
+  }
 
   if (session.qr_data_url) {
     document.getElementById('sessionQrImage').src = session.qr_data_url;
   }
   document.getElementById('sessionQrToken').textContent = `Token: ${session.qr_token}`;
   document.getElementById('activeSessionTitle').textContent = session.title;
+  const autoCenterLabel = session.lecturer_auto_centered ? ' [🎯 Auto-Centered on Student Cluster]' : '';
+  const gpsModeLabel = gpsRequired
+    ? `Max Radius: ${session.max_distance_meters}m`
+    : '🛡️ Location Check Disabled (Photo & QR Verification Only)';
   document.getElementById('lecturerGpsDisplay').textContent =
-    `Lecturer GPS: (${session.lecturer_lat.toFixed(4)}, ${session.lecturer_lng.toFixed(4)}) | Max Radius: ${session.max_distance_meters}m`;
+    `Lecturer GPS: (${Number(session.lecturer_lat).toFixed(4)}, ${Number(session.lecturer_lng).toFixed(4)})${autoCenterLabel} | ${gpsModeLabel}`;
   if (session.checkin_url) {
     document.getElementById('sessionDirectLink').href = session.checkin_url;
   }
@@ -960,10 +1111,17 @@ function buildGpsBlockedHelpHtml(errMessage, isAdmin = false) {
   return `
     <div>
       🚨 <strong>GPS Verification Failed:</strong> ${errMessage}
-      <div style="margin-top:10px">
-        <button type="button" class="btn btn-primary btn-block" onclick="${retryFn}">
+      <div style="margin-top:10px;display:flex;flex-wrap:wrap;gap:8px">
+        <button type="button" class="btn btn-primary" style="flex:1" onclick="${retryFn}">
           🔄 Request GPS Location Permission Again
         </button>
+        ${
+          isAdmin
+            ? `<button type="button" class="btn btn-accent" style="flex:1" onclick="window.startLiveSessionWithoutGps()">
+                 🛰️ Start Class Without Location (Photo Verification Only)
+               </button>`
+            : ''
+        }
       </div>
       ${iosNote}
     </div>
@@ -1041,17 +1199,17 @@ function getDeviceGpsPosition(timeoutMs = 10000) {
   });
 }
 
-async function startLiveSessionWithGps() {
+async function startLiveSessionWithGps(forceWithoutGps = false) {
   if (!state.activeCourseId) {
     document.getElementById('newCourseModal').classList.remove('hidden');
     return alert('Create your first course to start a live class session!');
   }
 
   // Call getDeviceGpsPosition FIRST and synchronously inside the click gesture so iOS Safari/Chrome always shows the popup!
-  const gpsPromise = getDeviceGpsPosition(10000);
+  const gpsPromise = forceWithoutGps ? Promise.resolve(null) : getDeviceGpsPosition(10000);
 
   const title = `Live Lecture (${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`;
-  const maxDistanceMeters = 50;
+  const maxDistanceMeters = Math.max(10, Math.min(5000, Number(document.getElementById('newSessionRadius')?.value || 60)));
 
   const startBtn = document.getElementById('btnStartSession');
   const gpsErrorBox = document.getElementById('adminGpsErrorBanner');
@@ -1059,21 +1217,23 @@ async function startLiveSessionWithGps() {
 
   const prevBtnText = startBtn.textContent;
   startBtn.disabled = true;
-  startBtn.textContent = '📡 Locating GPS...';
+  startBtn.textContent = forceWithoutGps ? '🚀 Starting Class...' : '📡 Locating GPS...';
 
-  let lecturerGps;
-  try {
-    lecturerGps = await gpsPromise;
-  } catch (gpsErr) {
-    startBtn.disabled = false;
-    startBtn.textContent = prevBtnText;
-    if (gpsErrorBox) {
-      gpsErrorBox.innerHTML = buildGpsBlockedHelpHtml(gpsErr.message, true);
-      gpsErrorBox.classList.remove('hidden');
-    } else {
-      alert(`🚨 GPS Blocked: ${gpsErr.message}`);
+  let lecturerGps = null;
+  if (!forceWithoutGps) {
+    try {
+      lecturerGps = await gpsPromise;
+    } catch (gpsErr) {
+      startBtn.disabled = false;
+      startBtn.textContent = prevBtnText;
+      if (gpsErrorBox) {
+        gpsErrorBox.innerHTML = buildGpsBlockedHelpHtml(gpsErr.message, true);
+        gpsErrorBox.classList.remove('hidden');
+      } else {
+        alert(`🚨 GPS Blocked: ${gpsErr.message}`);
+      }
+      return;
     }
-    return;
   }
 
   try {
@@ -1083,9 +1243,10 @@ async function startLiveSessionWithGps() {
       body: JSON.stringify({
         courseId: state.activeCourseId,
         title,
-        lecturerLat: lecturerGps.lat,
-        lecturerLng: lecturerGps.lng,
-        maxDistanceMeters
+        lecturerLat: lecturerGps ? lecturerGps.lat : null,
+        lecturerLng: lecturerGps ? lecturerGps.lng : null,
+        maxDistanceMeters,
+        gpsRequired: !forceWithoutGps
       })
     });
     const data = await res.json();
@@ -1104,11 +1265,82 @@ async function startLiveSessionWithGps() {
 }
 
 window.retryAdminGpsAndStartSession = function () {
-  startLiveSessionWithGps();
+  startLiveSessionWithGps(false);
+};
+
+window.startLiveSessionWithoutGps = function () {
+  startLiveSessionWithGps(true);
 };
 
 document.getElementById('btnStartSession').addEventListener('click', () => {
-  startLiveSessionWithGps();
+  startLiveSessionWithGps(false);
+});
+
+document.getElementById('newSessionRadius')?.addEventListener('change', async (e) => {
+  const newRadius = Math.max(10, Math.min(5000, Number(e.target.value || 60)));
+  e.target.value = newRadius;
+  if (state.activeSession && state.activeSession.is_active) {
+    const res = await fetch(`/api/sessions/${state.activeSession.id}/location-settings`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ maxDistanceMeters: newRadius })
+    });
+    const data = await res.json();
+    if (data.session) {
+      state.activeSession = data.session;
+      renderAdminSessionAndPhotoAudit(state.activeSession);
+      showInAppPushToast(
+        '📏 GPS Deviation Radius Updated',
+        `Allowed distance radius updated to ${newRadius}m and existing student check-ins were re-evaluated.`,
+        'reply'
+      );
+    }
+  }
+});
+
+document.getElementById('btnToggleGpsRequirement')?.addEventListener('click', async () => {
+  if (!state.activeSession || !state.activeSession.is_active) return;
+  const currentlyRequired = state.activeSession.gps_required !== 0;
+  const nextRequired = !currentlyRequired;
+  const res = await fetch(`/api/sessions/${state.activeSession.id}/location-settings`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ gpsRequired: nextRequired })
+  });
+  const data = await res.json();
+  if (data.session) {
+    state.activeSession = data.session;
+    renderAdminSessionAndPhotoAudit(state.activeSession);
+    showInAppPushToast(
+      nextRequired ? '📍 GPS Location Verification Enabled' : '🛰️ GPS Location Disabled (Photo Verification Mode)',
+      nextRequired
+        ? `Students must be within ${state.activeSession.max_distance_meters}m of the classroom GPS point.`
+        : 'Location check is bypassed (e.g. shelter / GPS jamming). Students can check in without GPS and verification relies on the Classroom Photo Headcount.',
+      'reply'
+    );
+  }
+});
+
+document.getElementById('btnCenterOnStudents')?.addEventListener('click', async () => {
+  if (!state.activeSession || !state.activeSession.is_active) return;
+  const res = await fetch(`/api/sessions/${state.activeSession.id}/location-settings`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ centerOnStudents: true })
+  });
+  const data = await res.json();
+  if (data.error) {
+    return alert(data.error);
+  }
+  if (data.session) {
+    state.activeSession = data.session;
+    renderAdminSessionAndPhotoAudit(state.activeSession);
+    showInAppPushToast(
+      '🎯 Lecturer Location Centered on Students',
+      `Lecturer coordinates updated to the center of the students' cluster (${Number(data.session.lecturer_lat).toFixed(4)}, ${Number(data.session.lecturer_lng).toFixed(4)}).`,
+      'reply'
+    );
+  }
 });
 
 document.getElementById('btnEndSession').addEventListener('click', async () => {
@@ -3100,7 +3332,7 @@ async function loadStudentCourseData() {
 
 function renderStudentEnrolledCourses() {
   const grid = document.getElementById('studentCoursesGrid');
-  const list = state.courses.length > 0 ? state.courses : state.allCourses;
+  const list = state.courses || [];
   if (list.length === 0) {
     grid.innerHTML = '<span class="text-muted">No courses enrolled yet — scan the Lecturer QR code to join!</span>';
     return;
@@ -3143,41 +3375,136 @@ function renderStudentSessionCheckIn(session) {
     return;
   }
 
+  const gpsRequired = session.gps_required !== 0;
   badge.textContent = '🟢 LIVE SESSION OPEN';
   badge.className = 'status-badge live';
-  info.innerHTML = `Active Session: <strong>${session.title}</strong> (Allowed GPS Radius: ${session.max_distance_meters}m from Lecturer).`;
+  if (gpsRequired) {
+    info.innerHTML = `Active Session: <strong>${session.title}</strong> (Allowed GPS Radius: ${session.max_distance_meters}m from Lecturer).`;
+    btn.textContent = '✅ Confirm My Attendance (QR + Real GPS)';
+  } else {
+    info.innerHTML = `Active Session: <strong>${session.title}</strong> (🛰️ <strong>GPS Location Bypassed by Lecturer</strong> — Verified via QR &amp; Classroom Photo).`;
+    btn.textContent = '✅ Confirm My Attendance (No GPS Required)';
+  }
   btn.disabled = false;
 }
 
 async function performStudentCheckIn(qrTokenOverride = null) {
+  const rawQrToken = qrTokenOverride || state.pendingQrToken || null;
+  const effectiveQrToken = rawQrToken ? extractClientQrToken(rawQrToken) : null;
+  const initialGpsRequired = !state.activeSession || state.activeSession.gps_required !== 0 || Boolean(effectiveQrToken);
+
   // Trigger navigator.geolocation synchronously on the very first line of the click handler
   // so mobile Safari/Chrome treats it as an immediate user gesture and shows the OS permission popup!
-  const gpsPromise = getDeviceGpsPosition(10000);
-  const effectiveQrToken = qrTokenOverride || state.pendingQrToken || null;
+  const safeGpsPromise = initialGpsRequired
+    ? getDeviceGpsPosition(10000).then(
+        (coords) => ({ coords, error: null }),
+        (error) => ({ coords: null, error })
+      )
+    : Promise.resolve({ coords: null, error: null });
 
   const resBox = document.getElementById('studentCheckInResult');
   const btn = document.getElementById('btnStudentCheckIn');
-  resBox.classList.remove('hidden');
-  resBox.className = 'alert alert-info mt-12';
-  resBox.innerHTML = '📡 <strong>Locating real device GPS...</strong> Please tap <strong>"Allow"</strong> on the browser location prompt.';
-
   const prevBtnText = btn ? btn.textContent : '';
-  if (btn) {
-    btn.disabled = true;
-    btn.textContent = '📡 Reading GPS...';
+
+  // Step 1: If a QR token was scanned/entered, enroll the student in the course immediately!
+  let enrollResult = null;
+  if (effectiveQrToken) {
+    enrollResult = await enrollStudentViaQrToken(effectiveQrToken);
+    if (enrollResult && enrollResult.error) {
+      if (resBox) {
+        resBox.classList.remove('hidden');
+        resBox.className = 'alert alert-danger mt-12';
+        resBox.textContent = `❌ ${enrollResult.error}`;
+      }
+      showInAppPushToast('❌ QR Scan Failed', enrollResult.error, 'urgent');
+      return;
+    }
+    if (enrollResult && enrollResult.course) {
+      state.activeCourseId = Number(enrollResult.course.id);
+      state.showCoursesScreen = false;
+      await refreshDashboard();
+    }
   }
 
-  let studentGps;
-  try {
-    studentGps = await gpsPromise;
-  } catch (gpsErr) {
-    if (btn) {
-      btn.disabled = !state.activeSession || !state.activeSession.is_active;
-      btn.textContent = prevBtnText;
+  const gpsRequired = !state.activeSession || state.activeSession.gps_required !== 0;
+
+  if (resBox) {
+    resBox.classList.remove('hidden');
+    resBox.className = 'alert alert-info mt-12';
+    resBox.innerHTML = gpsRequired
+      ? '📡 <strong>Locating real device GPS...</strong> Please tap <strong>"Allow"</strong> on the browser location prompt.'
+      : '⏳ <strong>Confirming attendance...</strong> (GPS check bypassed by lecturer)';
+  }
+
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = gpsRequired ? '📡 Reading GPS...' : '⏳ Checking in...';
+  }
+
+  let studentGps = null;
+  if (gpsRequired) {
+    const gpsOutcome = await safeGpsPromise;
+    if (gpsOutcome.error) {
+      const gpsErr = gpsOutcome.error;
+      // Check if the scanned QR token belongs to a session where gps_required is disabled on the server
+      try {
+        const fallbackRes = await fetch('/api/attendance/checkin', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            qrToken: effectiveQrToken,
+            courseId: state.activeCourseId,
+            sessionId: state.activeSession?.id,
+            studentId: state.user.id,
+            studentLat: null,
+            studentLng: null
+          })
+        });
+        const fallbackData = await fallbackRes.json();
+        if (fallbackRes.ok && fallbackData.checkIn) {
+          state.pendingQrToken = null;
+          const c = fallbackData.checkIn;
+          if (c.course_id) {
+            state.activeCourseId = c.course_id;
+            state.showCoursesScreen = false;
+          }
+          await refreshDashboard();
+          if (resBox) {
+            resBox.classList.remove('hidden');
+            resBox.className = 'alert alert-success mt-12';
+            resBox.innerHTML = `✅ <strong>Enrolled &amp; Attendance Confirmed (Location Check Disabled by Lecturer)!</strong> Verification is performed via QR &amp; Classroom Photo Headcount.`;
+          }
+          if (btn) {
+            btn.disabled = false;
+            btn.textContent = prevBtnText;
+          }
+          return;
+        }
+        if (fallbackData && fallbackData.course_id) {
+          state.activeCourseId = Number(fallbackData.course_id);
+          state.showCoursesScreen = false;
+          state.pendingQrToken = effectiveQrToken;
+          await refreshDashboard();
+        }
+      } catch {
+        /* fall through to standard GPS error message */
+      }
+
+      if (btn) {
+        btn.disabled = !state.activeSession || !state.activeSession.is_active;
+        btn.textContent = prevBtnText;
+      }
+      const enrolledBanner = enrollResult?.course
+        ? `<div style="margin-bottom:8px;color:#15803d">✅ <strong>Automatically Enrolled in ${escapeCourseHtml(enrollResult.course.code)} — ${escapeCourseHtml(enrollResult.course.name)}!</strong></div>`
+        : '';
+      if (resBox) {
+        resBox.classList.remove('hidden');
+        resBox.className = 'alert alert-danger mt-12';
+        resBox.innerHTML = enrolledBanner + buildGpsBlockedHelpHtml(gpsErr.message, false);
+      }
+      return;
     }
-    resBox.className = 'alert alert-danger mt-12';
-    resBox.innerHTML = buildGpsBlockedHelpHtml(gpsErr.message, false);
-    return;
+    studentGps = gpsOutcome.coords;
   }
 
   try {
@@ -3189,15 +3516,23 @@ async function performStudentCheckIn(qrTokenOverride = null) {
         courseId: state.activeCourseId,
         sessionId: state.activeSession?.id,
         studentId: state.user.id,
-        studentLat: studentGps.lat,
-        studentLng: studentGps.lng
+        studentLat: studentGps ? studentGps.lat : null,
+        studentLng: studentGps ? studentGps.lng : null
       })
     });
     const data = await res.json();
 
     if (data.error) {
-      resBox.className = 'alert alert-danger mt-12';
-      resBox.textContent = `❌ ${data.error}`;
+      if (data.course_id) {
+        state.activeCourseId = Number(data.course_id);
+        state.showCoursesScreen = false;
+        await refreshDashboard();
+      }
+      if (resBox) {
+        resBox.classList.remove('hidden');
+        resBox.className = 'alert alert-danger mt-12';
+        resBox.textContent = `❌ ${data.error}`;
+      }
       return;
     }
 
@@ -3207,13 +3542,32 @@ async function performStudentCheckIn(qrTokenOverride = null) {
       state.activeCourseId = c.course_id;
       state.showCoursesScreen = false;
     }
-    const coordsText = `(${studentGps.lat.toFixed(5)}, ${studentGps.lng.toFixed(5)})`;
+    await refreshDashboard();
+
+    if (!c.gps_required) {
+      if (resBox) {
+        resBox.classList.remove('hidden');
+        resBox.className = 'alert alert-success mt-12';
+        resBox.innerHTML = `✅ <strong>Enrolled &amp; Attendance Confirmed (Location Check Disabled by Lecturer)!</strong> Verification is performed via QR &amp; Classroom Photo Headcount.`;
+      }
+      return;
+    }
+    const coordsText = studentGps ? `(${studentGps.lat.toFixed(5)}, ${studentGps.lng.toFixed(5)})` : '';
+    const autoCenterNote = c.auto_center_triggered
+      ? ' • 🎯 <em>Lecturer PC coordinates were automatically calibrated to the student classroom cluster!</em>'
+      : '';
     if (c.verified) {
-      resBox.className = 'alert alert-success mt-12';
-      resBox.innerHTML = `✅ <strong>Attendance Verified &amp; Enrolled (QR + GPS)!</strong> Measured GPS distance to lecturer is <strong>${c.distance_meters}m</strong> (within ${c.max_distance_meters}m classroom limit) • Coords: ${coordsText}.`;
+      if (resBox) {
+        resBox.classList.remove('hidden');
+        resBox.className = 'alert alert-success mt-12';
+        resBox.innerHTML = `✅ <strong>Attendance Verified &amp; Enrolled (QR + GPS)!</strong> Measured GPS distance to lecturer is <strong>${c.distance_meters}m</strong> (within ${c.max_distance_meters}m classroom limit) • Coords: ${coordsText}${autoCenterNote}.`;
+      }
     } else {
-      resBox.className = 'alert alert-danger mt-12';
-      resBox.innerHTML = `🚨 <strong>GPS Proximity Failed (${c.status})!</strong> Your measured distance is <strong>${c.distance_meters}m</strong> from the lecturer (max allowed: ${c.max_distance_meters}m) • Coords: ${coordsText}.`;
+      if (resBox) {
+        resBox.classList.remove('hidden');
+        resBox.className = 'alert alert-danger mt-12';
+        resBox.innerHTML = `✅ <strong>Enrolled in Course</strong> • 🚨 <strong>GPS Proximity Failed (${c.status})!</strong> Your measured distance is <strong>${c.distance_meters}m</strong> from the lecturer (max allowed: ${c.max_distance_meters}m) • Coords: ${coordsText}.`;
+      }
     }
   } finally {
     if (btn) {
@@ -3229,14 +3583,29 @@ window.retryGpsPopupAndCheckIn = function () {
 
 document.getElementById('btnStudentCheckIn').addEventListener('click', () => performStudentCheckIn());
 
-document.getElementById('btnSimulateFirstQrScan').addEventListener('click', async () => {
-  const token = prompt(
-    'Enter or paste Session QR Token (simulating camera QR scan on Lecture 1):',
-    state.activeSession?.qr_token || 'TOKEN-LEC3-LIVE'
+function getDefaultSuggestedQrToken() {
+  if (state.pendingQrToken) return extractClientQrToken(state.pendingQrToken);
+  const enrolledIds = new Set((state.courses || []).map((c) => c.id));
+  // 1. Prefer an active session QR token from a course the student is NOT enrolled in yet
+  const unenrolledLive = (state.allCourses || []).find(
+    (c) => !enrolledIds.has(c.id) && c.active_qr_token
   );
-  if (token) {
+  if (unenrolledLive) return unenrolledLive.active_qr_token;
+  // 2. Otherwise any course with an active session QR token
+  const anyLive = (state.allCourses || []).find((c) => c.active_qr_token);
+  if (anyLive) return anyLive.active_qr_token;
+  // 3. Otherwise current activeSession token
+  return state.activeSession?.qr_token || '';
+}
+
+document.getElementById('btnSimulateFirstQrScan').addEventListener('click', async () => {
+  const suggestedToken = getDefaultSuggestedQrToken();
+  const token = prompt(
+    'Enter or paste Session QR Token or QR Link (auto-enrolls you in the course & checks you in):',
+    suggestedToken
+  );
+  if (token && token.trim()) {
     await performStudentCheckIn(token.trim());
-    await refreshDashboard();
   }
 });
 
@@ -3584,11 +3953,27 @@ window.submitStudentHomework = async function (event, assignmentId) {
 // ============================================================================
 // 6. REAL-TIME SOCKET.IO EVENTS (Projector Sync, Audio Chimes, Live Polls)
 // ============================================================================
-socket.on('attendance:updated', (session) => {
-  if (!state.user || session.course_id !== state.activeCourseId) return;
+socket.on('attendance:updated', async (session) => {
+  if (!state.user || !session || session.course_id !== state.activeCourseId) return;
   if (state.user.role === 'ADMIN') {
     state.activeSession = { ...state.activeSession, ...session };
     renderAdminSessionAndPhotoAudit(state.activeSession);
+    try {
+      const filterStudentId = document.getElementById('historyStudentFilter')?.value || '';
+      const q = filterStudentId ? `?studentId=${encodeURIComponent(filterStudentId)}` : '';
+      const [fullHistRes, filteredHistRes] = await Promise.all([
+        fetch(`/api/courses/${state.activeCourseId}/attendance-history`),
+        filterStudentId
+          ? fetch(`/api/courses/${state.activeCourseId}/attendance-history${q}`)
+          : Promise.resolve(null)
+      ]);
+      const fullHistData = await fullHistRes.json();
+      populateStudentHistoryDropdown(fullHistData.students);
+      const matrixData = filteredHistRes ? await filteredHistRes.json() : fullHistData;
+      renderAttendanceHistoryMatrix(matrixData);
+    } catch {
+      /* ignore background refresh failure */
+    }
   }
 });
 
@@ -3776,16 +4161,50 @@ socket.on('submission:updated', () => {
   }
 });
 
-socket.on('course:created', async () => {
+socket.on('course:created', async (course) => {
   if (!state.user) return;
+  if (course && course.id && !(state.allCourses || []).some((c) => c.id === course.id)) {
+    state.allCourses = [...(state.allCourses || []), course];
+  }
   if (state.showCoursesScreen) {
     await refreshDashboard();
   }
 });
 
-socket.on('session:updated', async () => {
+socket.on('session:updated', async (session) => {
   if (!state.user) return;
+  if (session && session.course_id) {
+    const existingCourse = (state.allCourses || []).find((c) => c.id === session.course_id);
+    if (existingCourse) {
+      existingCourse.active_session_id = session.is_active ? session.id : null;
+      existingCourse.active_qr_token = session.is_active ? session.qr_token : null;
+    } else {
+      try {
+        const cRes = await fetch(`/api/courses?userId=${state.user.id}&role=${state.user.role}`);
+        const cData = await cRes.json();
+        state.allCourses = cData.allCourses || state.allCourses;
+      } catch {
+        /* ignore */
+      }
+    }
+  }
   if (state.showCoursesScreen) {
+    await refreshDashboard();
+    return;
+  }
+  if (session && session.course_id === state.activeCourseId) {
+    state.activeSession = { ...state.activeSession, ...session };
+    if (state.user.role === 'ADMIN') {
+      renderAdminSessionAndPhotoAudit(state.activeSession);
+    } else {
+      renderStudentSessionCheckIn(state.activeSession);
+    }
+  }
+});
+
+socket.on('user:updated', async (payload) => {
+  if (!state.user || !payload) return;
+  if (Number(payload.userId) === Number(state.user.id)) {
     await refreshDashboard();
   }
 });

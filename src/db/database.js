@@ -54,6 +54,8 @@ class DatabaseManager {
         lecturer_lat REAL NOT NULL DEFAULT 32.1045,
         lecturer_lng REAL NOT NULL DEFAULT 35.2075,
         max_distance_meters INTEGER NOT NULL DEFAULT 50,
+        gps_required INTEGER NOT NULL DEFAULT 1,
+        lecturer_auto_centered INTEGER NOT NULL DEFAULT 0,
         photo_headcount INTEGER,
         photo_data_url TEXT,
         is_active INTEGER NOT NULL DEFAULT 1,
@@ -222,6 +224,14 @@ class DatabaseManager {
     }
     if (!subCols.includes('file_mime')) {
       this.db.exec('ALTER TABLE submissions ADD COLUMN file_mime TEXT');
+    }
+
+    const sessionCols = this.db.prepare('PRAGMA table_info(sessions)').all().map((c) => c.name);
+    if (!sessionCols.includes('gps_required')) {
+      this.db.exec('ALTER TABLE sessions ADD COLUMN gps_required INTEGER NOT NULL DEFAULT 1');
+    }
+    if (!sessionCols.includes('lecturer_auto_centered')) {
+      this.db.exec('ALTER TABLE sessions ADD COLUMN lecturer_auto_centered INTEGER NOT NULL DEFAULT 0');
     }
   }
 

@@ -40,10 +40,18 @@ classDiagram
         +constructor(dbManager: DatabaseManager)
         +createCourse(lecturerId: number, code: string, name: string, description: string) Course
         +getCoursesForUser(userId: number, role: string) Course[]
+        +getAllCoursesWithActiveSession() Course[]
+        +extractQrToken(rawInput: string) string
         +enrollStudent(courseId: number, studentId: number) Enrollment
-        +startSession(courseId: number, title: string, lat: number, lng: number, maxDist: number) Session
+        +enrollStudentByQrToken(qrToken: string, studentId: number) QRAutoEnrollResult
+        +startSession(courseId: number, title: string, lat: number, lng: number, maxDist: number, gpsRequired: boolean) Session
         +endSession(sessionId: number) Session
         +calculateHaversineDistance(lat1: number, lon1: number, lat2: number, lon2: number) number
+        +recalculateSessionAttendance(sessionId: number) Session
+        +updateSessionMaxDistance(sessionId: number, maxDistanceMeters: number) Session
+        +setSessionGpsRequired(sessionId: number, gpsRequired: boolean) Session
+        +tryAutoCenterLecturerOnStudentCluster(sessionId: number, clusterRadiusMeters: number, minStudents: number) AutoCenterResult
+        +centerLecturerOnStudents(sessionId: number) Session
         +checkInStudent(params: CheckInRequest) AttendanceRecord
         +updatePhotoHeadcount(sessionId: number, count: number, photoDataUrl: string) PhotoAuditResult
         +toggleManualAttendance(sessionId: number, studentId: number, status: string) AttendanceRecord
@@ -131,16 +139,29 @@ sequenceDiagram
     participant LLM as 🤖 CV / LLMService
     actor LecturerPC as 🖥️ Lecturer PC (Projector)
 
-    LecturerPC->>Server: POST /api/sessions/start (startSession with GPS lat/lng)
-    Server->>AttSvc: startSession(courseId, title, lat, lng, 50m)
+    LecturerPC->>Server: POST /api/sessions/start (startSession with GPS lat/lng, maxDistanceMeters, gpsRequired)
+    Server->>AttSvc: startSession(courseId, title, lat, lng, maxDistanceMeters, gpsRequired)
     AttSvc-->>LecturerPC: Returns Session + QR Code DataURL
 
-    Student->>Server: Scans QR / Opens Session Link (POST /api/attendance/checkin)
-    Server->>AttSvc: enrollStudent(courseId, studentId) [Auto-enrolls on Lecture 1]
+    Student->>Server: 1. Scans QR Link / Enters QR Token (POST /api/attendance/enroll-qr)
+    Server->>AttSvc: enrollStudentByQrToken(qrToken, studentId) [extractQrToken + enrollStudent]
+    AttSvc-->>Student: 200 OK {enrolled: true, course, session} (Switches UI directly to Course)
+    Server-->>LecturerPC: Socket.IO emit("attendance:updated" & "user:updated")
+
+    Student->>Server: 2. Confirms Attendance with Device GPS (POST /api/attendance/checkin)
+    Server->>AttSvc: enrollStudent(courseId, studentId) [Idempotent safety check]
     Server->>AttSvc: calculateHaversineDistance(lecturerGPS, studentGPS)
-    AttSvc-->>Server: Status: PRESENT (14.2m <= 50m)
+    Server->>AttSvc: tryAutoCenterLecturerOnStudentCluster(sessionId, 50m, 5 students)
+    Note over AttSvc: If >=5 students are clustered within <=50m radius and lecturer PC is far,<br/>relocates lecturer GPS to student cluster centroid & re-verifies!
+    AttSvc-->>Server: Status: PRESENT (within max_distance_meters or gps_required=0)
     Server-->>Student: 200 OK (Checked In & Enrolled)
     Server-->>LecturerPC: Socket.IO emit("attendance:updated", {registeredCount: 25})
+
+    opt Lecturer adjusts radius, toggles GPS requirement (shelter/jamming), or centers on students
+        LecturerPC->>Server: PATCH /api/sessions/:id/location-settings {maxDistanceMeters, gpsRequired, centerOnStudents}
+        Server->>AttSvc: updateSessionMaxDistance / setSessionGpsRequired / centerLecturerOnStudents
+        AttSvc-->>LecturerPC: Socket.IO emit("session:updated" & "attendance:updated")
+    end
 
     Note over LecturerPhone,LecturerPC: Lecturer snaps/uploads real classroom photo (high-res, hidden behind "Show Photo" toggle)
     LecturerPhone->>Server: POST /api/sessions/:id/photo-audit {rawPhotoDataUrl}

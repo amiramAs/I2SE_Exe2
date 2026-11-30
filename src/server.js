@@ -202,27 +202,32 @@ function createApp(dbPath) {
 
   app.post('/api/sessions/start', async (req, res) => {
     try {
-      const { courseId, title, lecturerLat, lecturerLng, maxDistanceMeters } = req.body;
-      const lat = Number(lecturerLat);
-      const lng = Number(lecturerLng);
-      if (
-        lecturerLat === undefined ||
-        lecturerLat === null ||
-        lecturerLng === undefined ||
-        lecturerLng === null ||
-        !Number.isFinite(lat) ||
-        !Number.isFinite(lng)
-      ) {
+      const { courseId, title, lecturerLat, lecturerLng, maxDistanceMeters, gpsRequired } = req.body;
+      const isGpsRequired = gpsRequired === undefined ? true : Boolean(gpsRequired);
+      const hasCoords =
+        lecturerLat !== undefined &&
+        lecturerLat !== null &&
+        lecturerLng !== undefined &&
+        lecturerLng !== null &&
+        Number.isFinite(Number(lecturerLat)) &&
+        Number.isFinite(Number(lecturerLng));
+
+      if (isGpsRequired && !hasCoords) {
         return res.status(400).json({
-          error: 'Real lecturer GPS location is required to start a live session.'
+          error: 'Real lecturer GPS location is required to start a live session (or click "Start Without GPS" if GPS is unavailable).'
         });
       }
+
+      const lat = hasCoords ? Number(lecturerLat) : 32.1045;
+      const lng = hasCoords ? Number(lecturerLng) : 35.2075;
+
       const session = attendanceService.startSession(
         Number(courseId),
         title,
         lat,
         lng,
-        Number(maxDistanceMeters || 50)
+        Number(maxDistanceMeters || 50),
+        isGpsRequired
       );
 
       const checkinUrl = `${getBaseUrl(req)}/?qr=${encodeURIComponent(session.qr_token)}&courseId=${session.course_id}`;
@@ -230,6 +235,40 @@ function createApp(dbPath) {
 
       const enriched = { ...session, checkin_url: checkinUrl, qr_data_url: qrDataUrl };
       io.emit('session:updated', enriched);
+      res.json({ session: enriched });
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  app.patch('/api/sessions/:id/location-settings', async (req, res) => {
+    try {
+      const sessionId = Number(req.params.id);
+      const { maxDistanceMeters, gpsRequired, centerOnStudents } = req.body || {};
+      let session = null;
+
+      if (maxDistanceMeters !== undefined && maxDistanceMeters !== null) {
+        session = attendanceService.updateSessionMaxDistance(sessionId, Number(maxDistanceMeters));
+      }
+      if (gpsRequired !== undefined && gpsRequired !== null) {
+        session = attendanceService.setSessionGpsRequired(sessionId, Boolean(gpsRequired));
+      }
+      if (centerOnStudents) {
+        session = attendanceService.centerLecturerOnStudents(sessionId);
+      }
+      if (!session) {
+        session = attendanceService.getSessionWithStats(sessionId);
+      }
+      if (!session) {
+        return res.status(404).json({ error: 'Session not found' });
+      }
+
+      const checkinUrl = `${getBaseUrl(req)}/?qr=${encodeURIComponent(session.qr_token)}&courseId=${session.course_id}`;
+      const qrDataUrl = await QRCode.toDataURL(checkinUrl, { errorCorrectionLevel: 'H', margin: 1, width: 280 });
+      const enriched = { ...session, checkin_url: checkinUrl, qr_data_url: qrDataUrl };
+
+      io.emit('session:updated', enriched);
+      io.emit('attendance:updated', enriched);
       res.json({ session: enriched });
     } catch (err) {
       res.status(400).json({ error: err.message });
@@ -268,13 +307,42 @@ function createApp(dbPath) {
   // ============================================================================
   // 3. FEATURE 1: DUAL-FACTOR ATTENDANCE, MOBILE ADMIN PHOTO COUNT & HISTORY
   // ============================================================================
+  app.post('/api/attendance/enroll-qr', (req, res) => {
+    try {
+      const { qrToken, studentId } = req.body || {};
+      const result = attendanceService.enrollStudentByQrToken(qrToken, Number(studentId));
+      io.emit('attendance:updated', result.session);
+      io.emit('user:updated', { userId: Number(studentId) });
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
   app.post('/api/attendance/checkin', (req, res) => {
     try {
       const result = attendanceService.checkInStudent(req.body);
       io.emit('attendance:updated', result.session);
+      io.emit('user:updated', { userId: Number(req.body?.studentId) });
       res.json(result);
     } catch (err) {
-      res.status(400).json({ error: err.message });
+      let enrolledCourseId = null;
+      try {
+        if (req.body?.qrToken) {
+          const ses = attendanceService.getSessionByToken(req.body.qrToken);
+          if (ses) {
+            enrolledCourseId = ses.course_id;
+            const updatedSession = attendanceService.getSessionWithStats(ses.id);
+            io.emit('attendance:updated', updatedSession);
+            if (req.body?.studentId) {
+              io.emit('user:updated', { userId: Number(req.body.studentId) });
+            }
+          }
+        }
+      } catch {
+        /* ignore fallback broadcast error */
+      }
+      res.status(400).json({ error: err.message, course_id: enrolledCourseId });
     }
   });
 

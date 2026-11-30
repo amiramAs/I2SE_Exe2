@@ -84,7 +84,7 @@ flowchart TB
 | :--- | :--- | :--- |
 | **`DatabaseManager`** | `src/db/database.js` | Initializes SQLite schema, executes parameterized queries, and seeds realistic courses, students (from lecturer's roster), sessions, and sample GitHub homework repositories. |
 | **`AuthService`** | `src/services/AuthService.js` | Verifies Google OAuth tokens, registers/authenticates email+password users (scrypt hashes), resolves per-user `STUDENT`/`ADMIN` roles, and issues signed session tokens. |
-| **`AttendanceService`** | `src/services/AttendanceService.js` | Manages multi-course enrollment on first QR scan, creates live sessions, computes Haversine GPS distance, processes mobile-to-PC classroom photo headcounts, flags over-registration alerts, supports manual attendance toggling, filters attendance history by student across all lectures, and generates CSV/Excel exports. |
+| **`AttendanceService`** | `src/services/AttendanceService.js` | Manages immediate multi-course auto-enrollment on session QR scan (`extractQrToken`, `enrollStudentByQrToken`, `enrollStudent`), creates live sessions, computes Haversine GPS distance with a configurable deviation radius (`updateSessionMaxDistance`), supports GPS bypass mode for shelters/jamming (`setSessionGpsRequired`), automatically calibrates inaccurate lecturer PC coordinates to the centroid of the student cluster when $\ge 5$ students check in within a 50m radius (`tryAutoCenterLecturerOnStudentCluster` / `centerLecturerOnStudents`), processes mobile-to-PC classroom photo headcounts, flags over-registration alerts, supports manual attendance toggling, filters attendance history by student across all lectures, and generates CSV/Excel exports. |
 | **`QAService`** | `src/services/QAService.js` | Handles live and offline student questions (with optional anonymity and projector dismissal), multi-reply threads (`question_replies`), lecturer/student replies that trigger real-time `question:replied` OS push notifications to the student who asked, multi-filter Lecturer Question History (`getQuestionHistory`), and CSV history export (`exportQuestionsCSV`). |
 | **`PollService`** | `src/services/PollService.js` | Creates single-choice or multi-select (`allow_multiple`) polls with dynamic options, generates direct poll QR codes, records single or multi-option (`option_indices_json`) ballots per student, and aggregates vote counts and voter percentages exclusively for the lecturer's display. |
 | **`LLMService`** | `src/services/LLMService.js` | Interfaces with Google Gemini API (using token-optimized English system prompts that output in the course/assignment language, plus deterministic analytical fallback) for: (1) Lecture recording/transcript summarization with draft/publish workflow, (2) Server-side classroom photo head/face bounding-box detection (`detectPeopleInClassroomPhoto`) with deduplication and +10% occlusion compensation (`countPeopleInClassroomPhoto`), and (3) Strict, critical, rubric-based student homework grading & anonymous cohort comparison (`reviewAndCompareHomework`) anchored directly to the lecturer's guideline file/link across any academic discipline. |
@@ -135,6 +135,8 @@ erDiagram
         float lecturer_lat
         float lecturer_lng
         int max_distance_meters
+        int gps_required "1 = GPS Required | 0 = Photo-Only Mode"
+        int lecturer_auto_centered "1 = Auto-Centered on 5-Student Cluster"
         int photo_headcount
         string photo_data_url
         int is_active
@@ -143,6 +145,8 @@ erDiagram
         int id PK
         int session_id FK
         int student_id FK
+        float student_lat
+        float student_lng
         float distance_meters
         string status "PRESENT | ABSENT | OUT_OF_RANGE"
         int manual_override
