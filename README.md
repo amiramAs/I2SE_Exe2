@@ -5,6 +5,21 @@
 
 ---
 
+## 🎬 Official Product Promo & Live Demo Video (1080p, 30fps)
+
+[![Watch LiveClass AI Promo & Demo Video](demo-video/output/LiveClassAI_Demo.mp4)](demo-video/output/LiveClassAI_Demo.mp4)
+
+- **📹 Direct Video File (`1920x1080`, `30fps`, `83.6s` with AI Voiceover & Split-Screen Lecturer + Student Walkthrough):** [`demo-video/output/LiveClassAI_Demo.mp4`](demo-video/output/LiveClassAI_Demo.mp4)
+- **What's Shown in the Video:**
+  1. **Course Workspace Directory (`CS-204`)**: Multi-course management with live session status indicators.
+  2. **Dual-Factor Attendance (QR + Haversine GPS) & AI Vision Headcount**: 1-click session launch, student QR auto-enrollment & real-time GPS proximity verification (`~14.6m`), and classroom photo upload with numbered green AI bounding boxes (`#1..#38`) verifying physical presence against digital check-ins.
+  3. **Live Anonymous Q&A & Bidirectional Push Alerts**: Student asks anonymously from their smartphone; the lecturer receives an instant Projector Popup Modal + push toast, replies in seconds, and pushes the answer right back to the student's phone.
+  4. **On-the-Spot Live KISS Polls**: Zero game PINs — students vote on their phones while the live bar chart animates exclusively on the lecturer's projector screen.
+  5. **AI Lecture Summary (Markdown & LaTeX Math)**: Transforms lecture recordings/transcripts into structured Markdown and KaTeX math formulas (`$O(1)$`, Haversine geodesic distance) with 1-click lecturer approval and course feed publishing.
+  6. **AI Homework Grading & Anonymous Peer Benchmark**: Rubric-based `0–100` AI evaluation with itemized point deductions, anonymous cohort comparison against classmates, and 1-click **Export Grades CSV**.
+
+---
+
 ## 1. Problem Definition & Scope (Task 1)
 
 ### The Problem
@@ -60,6 +75,7 @@ All formal engineering deliverables required by the assignment are organized in 
 | **Task 8** | [`docs/06_Class_and_Sequence_Diagrams.md`](docs/06_Class_and_Sequence_Diagrams.md) | Low-level OOP UML Class Diagram and Sequence Diagrams for all 5 features. |
 | **Task 9** | [`docs/07_Testing_Strategy.md`](docs/07_Testing_Strategy.md) | Class-level testing strategy and traceability matrix mapped to Tasks 7 & 8. |
 | **Tasks 11 & 12** | [`docs/08_Demo_Guide_and_Conclusion.md`](docs/08_Demo_Guide_and_Conclusion.md) | 10-minute live classroom presentation script and project conclusion. |
+| **Promo & Demo Video** | [`demo-video/output/LiveClassAI_Demo.mp4`](demo-video/output/LiveClassAI_Demo.mp4) | 84-second 1080p 30fps English promo & split-screen live demo video (Lecturer Desktop + Student Phone). |
 
 ---
 

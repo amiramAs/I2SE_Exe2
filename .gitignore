@@ -7,3 +7,9 @@ test_database.sqlite*
 uploads/
 
 database.backup-*.sqlite
+
+# Promo video production workspace (track only the final rendered MP4)
+demo-video/*
+!demo-video/output/
+demo-video/output/*
+!demo-video/output/LiveClassAI_Demo.mp4
