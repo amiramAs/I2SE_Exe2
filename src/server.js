@@ -174,6 +174,20 @@ function createApp(dbPath) {
     }
   });
 
+  app.post('/api/admin/users/import-csv', requireAdmin, (req, res) => {
+    try {
+      const { csvText, courseId } = req.body || {};
+      const result = userManagementService.importStudentsFromCsv(csvText, {
+        courseId: courseId ? Number(courseId) : null,
+        defaultPassword: '1234'
+      });
+      io.emit('user:updated', { bulkImport: true });
+      res.json(result);
+    } catch (err) {
+      sendUserMgmtError(res, err);
+    }
+  });
+
   // ============================================================================
   // 2. MULTI-COURSE MANAGEMENT & SESSIONS
   // ============================================================================

@@ -32,6 +32,28 @@ function umShowError(msg) {
   el.classList.toggle('hidden', !msg);
 }
 
+function umShowSuccess(msg) {
+  const el = document.getElementById('umSuccess');
+  if (!el) return;
+  el.textContent = msg || '';
+  el.classList.toggle('hidden', !msg);
+}
+
+function renderUmImportCourseOptions() {
+  const sel = document.getElementById('umImportCourseSelect');
+  if (!sel) return;
+  const previous = sel.value;
+  const preferred = previous || (state.activeCourseId ? String(state.activeCourseId) : '');
+  sel.innerHTML =
+    '<option value="">Accounts only (no course)</option>' +
+    um.courses
+      .map((c) => `<option value="${c.id}">Enroll in ${umEsc(c.code)} — ${umEsc(c.name)}</option>`)
+      .join('');
+  if (preferred && um.courses.some((c) => String(c.id) === preferred)) {
+    sel.value = preferred;
+  }
+}
+
 async function umApi(url, options = {}) {
   const token = localStorage.getItem('liveclass_token');
   const res = await fetch(url, {
@@ -54,6 +76,7 @@ async function loadUsersAdmin() {
     const data = await umApi('/api/admin/users');
     um.users = data.users || [];
     um.courses = data.courses || [];
+    renderUmImportCourseOptions();
     renderUmUserList();
     if (um.selectedUserId && um.users.some((u) => u.id === um.selectedUserId)) {
       await selectUmUser(um.selectedUserId);
@@ -318,6 +341,39 @@ async function umUnenroll(courseId) {
   }
 }
 
+async function umImportCsv(event) {
+  const file = event.target.files && event.target.files[0];
+  if (!file) return;
+  umShowError('');
+  umShowSuccess('');
+  try {
+    const csvText = await file.text();
+    const courseSelect = document.getElementById('umImportCourseSelect');
+    const courseId = courseSelect && courseSelect.value ? Number(courseSelect.value) : null;
+    const result = await umApi('/api/admin/users/import-csv', {
+      method: 'POST',
+      body: JSON.stringify({ csvText, courseId })
+    });
+    const parts = [
+      `✅ Imported ${result.created} new student${result.created === 1 ? '' : 's'}`,
+      result.existing ? `${result.existing} already existed` : null,
+      courseId ? `${result.enrolled} newly enrolled in selected course` : null,
+      result.skipped ? `${result.skipped} skipped` : null,
+      `Default password: ${result.defaultPassword}`
+    ].filter(Boolean);
+    umShowSuccess(parts.join(' · '));
+    await loadUsersAdmin();
+    if (courseId && typeof refreshDashboard === 'function') {
+      await refreshDashboard();
+    }
+  } catch (err) {
+    umShowError(err.message);
+  } finally {
+    event.target.value = '';
+  }
+}
+
+document.getElementById('umCsvFileInput')?.addEventListener('change', umImportCsv);
 document.getElementById('umSearch').addEventListener('input', renderUmUserList);
 document.getElementById('umRoleFilter').addEventListener('change', renderUmUserList);
 document.getElementById('umRefresh').addEventListener('click', loadUsersAdmin);

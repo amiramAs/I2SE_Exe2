@@ -456,6 +456,25 @@
             </div>
           </div>
 
+          <div class="card" id="umImportCard" style="margin-bottom:14px">
+            <div class="card-header" style="margin-bottom:0">
+              <div>
+                <h3>📥 Bulk Import Students (CSV)</h3>
+                <span class="text-muted">Format: <code>first name,last name,email</code> · Default password for imported students: <strong>1234</strong></span>
+              </div>
+              <div class="row-actions">
+                <select id="umImportCourseSelect" class="select-input" style="width:240px">
+                  <option value="">Accounts only (no course)</option>
+                </select>
+                <label class="btn btn-sm btn-primary file-btn">
+                  📄 Upload Student List CSV
+                  <input type="file" id="umCsvFileInput" accept=".csv,text/csv" hidden />
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <div id="umSuccess" class="alert alert-success hidden"></div>
           <div id="umError" class="alert alert-danger hidden"></div>
 
           <div class="um-layout">

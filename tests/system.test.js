@@ -190,7 +190,7 @@ describe('LiveClass AI — End-to-End Software Components & OOP Classes Verifica
     assert.ok(csv.includes('100%'));
   });
 
-  test('TC-QA-01..03: QAService handles Live Anonymous Questions (Projector Popup & Dismiss) and Post-Class Offline Replies', () => {
+  test('TC-QA-01..04: QAService handles Live Anonymous Questions (Projector Popup & Dismiss), Post-Class Offline Replies, History Filtering, and CSV Export', () => {
     // Live anonymous question during active session1
     const liveQ = qaService.askQuestion(
       course.id,
@@ -330,7 +330,7 @@ describe('LiveClass AI — End-to-End Software Components & OOP Classes Verifica
     assert.equal(studentVisibleAfter.length, 1);
   });
 
-  test('TC-HW-01..02 & TC-LLM-03: HomeworkService stores lecturer instruction file/link, supports optional due_date enforcement, and grades based on assignment guidelines across any discipline', async () => {
+  test('TC-HW-01..03 & TC-LLM-03: HomeworkService stores lecturer instruction file/link, supports optional due_date enforcement, grades based on guidelines, and exports grades CSV', async () => {
     const assignment = homeworkService.createAssignment(
       course.id,
       'Assignment 1: Constitutional Law & Economic Impact Analysis',
@@ -405,7 +405,7 @@ describe('LiveClass AI — End-to-End Software Components & OOP Classes Verifica
     assert.ok(gradesCsv.includes('Not Graded'));
   });
 
-  test('TC-UM-01..03: UserManagementService lists users, retrieves full student activity profile, manages course enrollments, and enforces role change safeguards', () => {
+  test('TC-UM-01..04: UserManagementService lists users, retrieves full student activity profile, manages course enrollments, enforces role safeguards, and bulk-imports students from CSV with default password 1234', () => {
     const allUsers = userManagementService.listUsers();
     assert.ok(allUsers.length >= 3);
 
@@ -436,6 +436,38 @@ describe('LiveClass AI — End-to-End Software Components & OOP Classes Verifica
     assert.equal(afterUnenroll.enrolledCourses.length, 0);
     const afterEnroll = userManagementService.enrollUser(student2.id, course.id);
     assert.equal(afterEnroll.enrolledCourses.length, 1);
+
+    // TC-UM-04: Bulk CSV import matching "first name,last name,email" with default password 1234
+    const sampleCsv = [
+      '\uFEFFfirst name,last name,email',
+      'גיא,אביב,guy.import.test@gmail.com',
+      'מיכל ,אפריים,michal.import.test@gmail.com',
+      'עמירם,אשכנזי,1234amiram@gmail.com',
+      ',,',
+      'Bad,Row,not-an-email'
+    ].join('\r\n');
+
+    const importResult = userManagementService.importStudentsFromCsv(sampleCsv, {
+      courseId: course.id,
+      defaultPassword: '1234'
+    });
+    assert.equal(importResult.created, 2);
+    assert.equal(importResult.existing, 1);
+    assert.equal(importResult.enrolled, 2);
+    assert.equal(importResult.skipped, 1);
+    assert.equal(importResult.defaultPassword, '1234');
+
+    // Imported student can sign in with default password 1234 and has trimmed full name
+    const importedGuy = authService.loginWithPassword({ email: 'guy.import.test@gmail.com', password: '1234' });
+    assert.equal(importedGuy.name, 'גיא אביב');
+    assert.equal(importedGuy.role, 'STUDENT');
+
+    const importedMichal = authService.loginWithPassword({ email: 'michal.import.test@gmail.com', password: '1234' });
+    assert.equal(importedMichal.name, 'מיכל אפריים');
+
+    // Existing ADMIN user keeps ADMIN role and is not downgraded
+    const adminAfterImport = authService.getUserById(lecturer.id);
+    assert.equal(adminAfterImport.role, 'ADMIN');
   });
 
   test('TC-ATT-06..08: Configurable deviation radius, GPS disable bypass (shelter/jamming mode), and automatic lecturer centroid calibration from 5-student cluster', async () => {

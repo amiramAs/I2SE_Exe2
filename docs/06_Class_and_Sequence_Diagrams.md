@@ -119,6 +119,7 @@ classDiagram
         +setUserRole(actorId: number, userId: number, role: string) User
         +enrollUser(userId: number, courseId: number) UserActivityProfile
         +unenrollUser(userId: number, courseId: number) UserActivityProfile
+        +importStudentsFromCsv(csvText: string, options: Object) CsvImportResult
     }
 
     AuthService --> DatabaseManager : uses

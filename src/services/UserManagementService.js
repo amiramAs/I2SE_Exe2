@@ -1,7 +1,38 @@
+const AuthService = require('./AuthService');
+
+function avatarFor(name, bg = '0f766e') {
+  return `https://ui-avatars.com/api/?name=${encodeURIComponent(name)}&background=${bg}&color=fff`;
+}
+
+function parseCsvLine(line) {
+  const cells = [];
+  let current = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i += 1;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === ',' && !inQuotes) {
+      cells.push(current.trim());
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
 /**
  * UserManagementService — admin-only user administration:
- * list users, change roles, manage course enrollments, and inspect a user's full activity
- * (attendance per session, questions, poll votes, homework submissions, taught courses).
+ * list users, change roles, manage course enrollments, bulk-import students from CSV,
+ * and inspect a user's full activity (attendance per session, questions, poll votes,
+ * homework submissions, taught courses).
  */
 class UserManagementService {
   constructor(dbManager) {
@@ -198,6 +229,137 @@ class UserManagementService {
     this._requireUser(userId);
     this.db.prepare('DELETE FROM enrollments WHERE course_id = ? AND student_id = ?').run(courseId, userId);
     return this.getUserProfile(userId);
+  }
+
+  /**
+   * Bulk-imports students from CSV text matching "first name,last name,email"
+   * (or "name,email"). Creates STUDENT accounts with default password "1234",
+   * keeps existing users' roles intact, skips empty rows, and optionally enrolls
+   * imported STUDENT accounts into a target course.
+   */
+  importStudentsFromCsv(csvText, { courseId = null, defaultPassword = '1234' } = {}) {
+    if (!csvText || typeof csvText !== 'string' || !csvText.trim()) {
+      throw new Error('CSV file is empty');
+    }
+
+    const numericCourseId = courseId !== null && courseId !== undefined && courseId !== '' ? Number(courseId) : null;
+    if (numericCourseId !== null) {
+      const course = this.db.prepare('SELECT id FROM courses WHERE id = ?').get(numericCourseId);
+      if (!course) throw new Error('Course not found');
+    }
+
+    const cleanText = csvText.replace(/^\uFEFF/, '');
+    const rawLines = cleanText.split(/\r?\n/);
+
+    let headerIdx = -1;
+    let firstNameCol = -1;
+    let lastNameCol = -1;
+    let fullNameCol = -1;
+    let emailCol = -1;
+
+    for (let i = 0; i < rawLines.length; i += 1) {
+      const cells = parseCsvLine(rawLines[i]);
+      if (cells.every((c) => !c)) continue;
+
+      const lower = cells.map((c) => c.toLowerCase().replace(/[\s_-]+/g, ' ').trim());
+      const eIdx = lower.findIndex((c) => c === 'email' || c === 'e mail' || c === 'mail');
+      const fIdx = lower.findIndex((c) => c === 'first name' || c === 'firstname' || c === 'first');
+      const lIdx = lower.findIndex((c) => c === 'last name' || c === 'lastname' || c === 'last');
+      const nIdx = lower.findIndex((c) => c === 'name' || c === 'full name' || c === 'fullname');
+
+      if (eIdx !== -1) {
+        headerIdx = i;
+        emailCol = eIdx;
+        firstNameCol = fIdx;
+        lastNameCol = lIdx;
+        fullNameCol = nIdx;
+      } else if (cells.length >= 3 && cells[2].includes('@')) {
+        // Headerless "first name,last name,email" fallback
+        headerIdx = i - 1;
+        firstNameCol = 0;
+        lastNameCol = 1;
+        emailCol = 2;
+      }
+      break;
+    }
+
+    if (emailCol === -1) {
+      throw new Error('CSV must include an "email" column (expected format: first name,last name,email)');
+    }
+
+    const passwordHash = AuthService.hashPassword(defaultPassword);
+    const findUserStmt = this.db.prepare('SELECT id, role, password_hash FROM users WHERE LOWER(email) = ?');
+    const insertUserStmt = this.db.prepare(
+      'INSERT INTO users (email, name, picture, role, password_hash) VALUES (?, ?, ?, ?, ?)'
+    );
+    const setPasswordIfNullStmt = this.db.prepare(
+      'UPDATE users SET password_hash = ? WHERE id = ? AND password_hash IS NULL'
+    );
+    const enrollStmt = this.db.prepare('INSERT OR IGNORE INTO enrollments (course_id, student_id) VALUES (?, ?)');
+
+    let totalRows = 0;
+    let created = 0;
+    let existing = 0;
+    let enrolled = 0;
+    let skipped = 0;
+    const errors = [];
+
+    for (let i = headerIdx + 1; i < rawLines.length; i += 1) {
+      const cells = parseCsvLine(rawLines[i]);
+      if (cells.every((c) => !c)) continue;
+
+      totalRows += 1;
+      const email = String(cells[emailCol] || '').trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        skipped += 1;
+        if (errors.length < 10) {
+          errors.push(`Row ${i + 1}: invalid email "${cells[emailCol] || ''}"`);
+        }
+        continue;
+      }
+
+      const first = firstNameCol >= 0 ? String(cells[firstNameCol] || '').trim() : '';
+      const last = lastNameCol >= 0 ? String(cells[lastNameCol] || '').trim() : '';
+      const full = fullNameCol >= 0 ? String(cells[fullNameCol] || '').trim() : '';
+      const displayName =
+        [first, last].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim() ||
+        full.replace(/\s+/g, ' ').trim() ||
+        email.split('@')[0];
+
+      const found = findUserStmt.get(email);
+      let userId;
+      let userRole = 'STUDENT';
+
+      if (found) {
+        existing += 1;
+        userId = found.id;
+        userRole = found.role;
+        if (!found.password_hash) {
+          setPasswordIfNullStmt.run(passwordHash, userId);
+        }
+      } else {
+        const res = insertUserStmt.run(email, displayName, avatarFor(displayName), 'STUDENT', passwordHash);
+        userId = Number(res.lastInsertRowid);
+        created += 1;
+      }
+
+      if (numericCourseId !== null && userRole === 'STUDENT') {
+        const enrollRes = enrollStmt.run(numericCourseId, userId);
+        if (enrollRes && enrollRes.changes > 0) {
+          enrolled += 1;
+        }
+      }
+    }
+
+    return {
+      totalRows,
+      created,
+      existing,
+      enrolled,
+      skipped,
+      errors,
+      defaultPassword
+    };
   }
 }
 
