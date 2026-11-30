@@ -12,7 +12,12 @@ const state = {
   assignments: [],
   selectedAssignmentId: null,
   pendingQrToken: null,
+  pendingQrCourseId: null,
   pendingPollId: null,
+  courseNavSeq: 0,
+  dashboardLoadSeq: 0,
+  courseDataLoadSeq: 0,
+  qrEnrollDepth: 0,
   cocoModel: null,
   faceApiReady: false,
   webcamStream: null,
@@ -32,16 +37,89 @@ const state = {
   showCoursesScreen: true
 };
 
+function parseRouteFromUrl() {
+  const params = new URLSearchParams(window.location.search);
+  const qr = params.get('qr') || null;
+  const rawCourseId = params.get('courseId');
+  const parsedCourseId = rawCourseId ? Number(rawCourseId) : null;
+  const courseId = parsedCourseId && Number.isFinite(parsedCourseId) ? parsedCourseId : null;
+  const rawPollId = params.get('pollId');
+  const parsedPollId = rawPollId ? Number(rawPollId) : null;
+  const pollId = parsedPollId && Number.isFinite(parsedPollId) ? parsedPollId : null;
+  return { qr, courseId, pollId };
+}
+
+function syncBrowserUrl({ replace = false } = {}) {
+  if (!state.user || !window.history || typeof window.history.replaceState !== 'function') return;
+  const basePath = window.location.pathname || '/';
+  const nextUrl =
+    !state.showCoursesScreen && state.activeCourseId
+      ? `${basePath}?courseId=${encodeURIComponent(state.activeCourseId)}`
+      : basePath;
+  const currentUrl = `${window.location.pathname}${window.location.search}`;
+  if (currentUrl === nextUrl) return;
+  const historyState = {
+    courseId: state.showCoursesScreen ? null : state.activeCourseId,
+    showCoursesScreen: Boolean(state.showCoursesScreen)
+  };
+  if (replace) {
+    window.history.replaceState(historyState, '', nextUrl);
+  } else {
+    window.history.pushState(historyState, '', nextUrl);
+  }
+}
+
+function clearPendingCourseEntryState() {
+  state.pendingQrToken = null;
+  state.pendingQrCourseId = null;
+  state.pendingPollId = null;
+  const notice = document.getElementById('qrScanNotice');
+  if (notice) {
+    notice.classList.add('hidden');
+    notice.innerHTML = '';
+  }
+  const resBox = document.getElementById('studentCheckInResult');
+  if (resBox) {
+    resBox.classList.add('hidden');
+    resBox.innerHTML = '';
+  }
+}
+
 // Parse URL query parameters (?qr=TOKEN&courseId=1 or ?pollId=1)
-const urlParams = new URLSearchParams(window.location.search);
-if (urlParams.get('qr')) state.pendingQrToken = urlParams.get('qr');
-if (urlParams.get('courseId')) state.activeCourseId = Number(urlParams.get('courseId'));
-if (urlParams.get('pollId')) state.pendingPollId = Number(urlParams.get('pollId'));
+const initialRoute = parseRouteFromUrl();
+if (initialRoute.qr) state.pendingQrToken = initialRoute.qr;
+if (initialRoute.courseId) {
+  state.activeCourseId = initialRoute.courseId;
+  if (initialRoute.qr) state.pendingQrCourseId = initialRoute.courseId;
+}
+if (initialRoute.pollId) state.pendingPollId = initialRoute.pollId;
 
 // If the user enters the site via a specific link (e.g. QR code scan or poll link), go straight into that course;
 // otherwise, when entering via the general link (/), land on the Courses Directory screen first.
-if (state.pendingQrToken || urlParams.get('courseId') || state.pendingPollId) {
+if (state.pendingQrToken || initialRoute.courseId || state.pendingPollId) {
   state.showCoursesScreen = false;
+}
+
+function clearUrlParams(paramNames = []) {
+  try {
+    const currentUrl = new URL(window.location.href);
+    let changed = false;
+    paramNames.forEach((name) => {
+      if (currentUrl.searchParams.has(name)) {
+        currentUrl.searchParams.delete(name);
+        changed = true;
+      }
+    });
+    if (changed && window.history && typeof window.history.replaceState === 'function') {
+      const nextUrl =
+        currentUrl.pathname +
+        (currentUrl.searchParams.toString() ? `?${currentUrl.searchParams.toString()}` : '') +
+        currentUrl.hash;
+      window.history.replaceState(window.history.state || {}, document.title, nextUrl);
+    }
+  } catch {
+    /* ignore URL rewrite errors in non-browser environments */
+  }
 }
 
 // ============================================================================
@@ -113,9 +191,7 @@ async function initServiceWorkerAndNotifications() {
         if (event.data && event.data.type === 'NOTIFICATION_CLICKED') {
           const data = event.data.data || {};
           if (data.courseId) {
-            state.activeCourseId = Number(data.courseId);
-            state.showCoursesScreen = false;
-            await refreshDashboard();
+            await setActiveCourse(Number(data.courseId));
           }
           if (state.user?.role === 'ADMIN') {
             document.querySelector('.tab-btn[data-tab="admin-qa"]')?.click();
@@ -175,7 +251,9 @@ async function triggerDesktopNotification(title, body, meta = {}) {
   const safeData = {
     courseId: meta.courseId || null,
     questionId: meta.questionId || null,
-    url: window.location.href
+    url: meta.courseId
+      ? `${window.location.origin}${window.location.pathname}?courseId=${encodeURIComponent(meta.courseId)}`
+      : window.location.href
   };
 
   const options = {
@@ -328,9 +406,10 @@ function extractClientQrToken(rawInput) {
   return str;
 }
 
-async function enrollStudentViaQrToken(rawQrToken) {
+async function enrollStudentViaQrToken(rawQrToken, expectedNavSeq = null) {
   const cleanToken = extractClientQrToken(rawQrToken);
   if (!cleanToken || !state.user) return null;
+  state.qrEnrollDepth = (state.qrEnrollDepth || 0) + 1;
   try {
     const res = await fetch('/api/attendance/enroll-qr', {
       method: 'POST',
@@ -344,40 +423,70 @@ async function enrollStudentViaQrToken(rawQrToken) {
     if (!res.ok || data.error) {
       return { error: data.error || 'Could not enroll via QR code.' };
     }
-    if (data.course && data.course.id) {
-      state.activeCourseId = Number(data.course.id);
-      state.showCoursesScreen = false;
-    }
-    if (data.session) {
-      state.activeSession = data.session;
+    if (expectedNavSeq === null || state.courseNavSeq === expectedNavSeq) {
+      if (data.course && data.course.id) {
+        state.activeCourseId = Number(data.course.id);
+        state.pendingQrCourseId = Number(data.course.id);
+        state.showCoursesScreen = false;
+      }
+      if (data.session) {
+        state.activeSession = data.session;
+      }
     }
     return data;
   } catch (err) {
     return { error: err.message };
+  } finally {
+    state.qrEnrollDepth = Math.max(0, (state.qrEnrollDepth || 1) - 1);
   }
 }
 
 async function onSignedIn(user, token) {
+  const navSeq = state.courseNavSeq;
+  const initialQrToken = state.pendingQrToken;
+  const initialPollId = state.pendingPollId;
+
   state.user = user;
   if (token) localStorage.setItem('liveclass_token', token);
   localStorage.removeItem('liveclass_user');
+  document.getElementById('qrScanNotice')?.classList.add('hidden');
 
   // Auto-request OS Push Notification permission so lecturer and students receive OS pushes out of the box
   ensureNotificationPermission(true);
 
+  // Strip ?qr=... and ?pollId=... from the browser address bar as soon as the signed-in session processes them
+  // so refreshing or switching courses never jumps back to the original QR URL.
+  if (initialQrToken || initialPollId) {
+    clearUrlParams(['qr', 'pollId']);
+    if (state.user.role !== 'STUDENT') {
+      state.pendingQrToken = null;
+      state.pendingQrCourseId = null;
+      state.pendingPollId = null;
+    }
+  }
+
   // If the student scanned a lecture QR code link (?qr=...), immediately enroll them in that course
   // BEFORE refreshDashboard() so the course appears in their enrolled courses and opens directly!
   let autoEnrollResult = null;
-  if (state.pendingQrToken && state.user.role === 'STUDENT') {
-    autoEnrollResult = await enrollStudentViaQrToken(state.pendingQrToken);
+  if (initialQrToken && state.user.role === 'STUDENT') {
+    autoEnrollResult = await enrollStudentViaQrToken(initialQrToken, navSeq);
+    if (state.courseNavSeq !== navSeq) return;
   }
 
-  await refreshDashboard();
+  await refreshDashboard({ replaceUrl: true });
+  if (state.courseNavSeq !== navSeq) return;
+
+  if (initialPollId && state.user.role === 'STUDENT') {
+    state.pendingPollId = null;
+    document.querySelector('.student-tab-btn[data-stutab="stu-polls"]')?.click();
+  }
 
   // If student scanned a QR link, either complete check-in automatically (if GPS is not required or already granted)
   // or show a prominent prompt button for the browser GPS permission popup.
-  if (state.pendingQrToken && state.user.role === 'STUDENT') {
+  if (initialQrToken && state.user.role === 'STUDENT') {
     if (autoEnrollResult && autoEnrollResult.error) {
+      state.pendingQrToken = null;
+      state.pendingQrCourseId = null;
       const resBox = document.getElementById('studentCheckInResult');
       if (resBox) {
         resBox.classList.remove('hidden');
@@ -388,9 +497,10 @@ async function onSignedIn(user, token) {
       return;
     }
 
+    const wasNewlyEnrolled = Boolean(autoEnrollResult?.newlyEnrolled);
     const enrolledCourse = autoEnrollResult?.course;
     const courseLabel = enrolledCourse ? `${enrolledCourse.code} — ${enrolledCourse.name}` : 'Course';
-    if (enrolledCourse) {
+    if (enrolledCourse && wasNewlyEnrolled) {
       showInAppPushToast(
         `✅ Enrolled in ${enrolledCourse.code}!`,
         `You have been automatically enrolled in "${courseLabel}" via the lecture QR code.`,
@@ -398,9 +508,23 @@ async function onSignedIn(user, token) {
       );
     }
 
+    const scannedSession = autoEnrollResult?.session || state.activeSession;
+    const alreadyCheckedIn = Boolean(
+      scannedSession &&
+      Array.isArray(scannedSession.attendance_records) &&
+      scannedSession.attendance_records.some(
+        (r) => Number(r.student_id) === Number(state.user.id) && r.status === 'PRESENT'
+      )
+    );
+    if (!wasNewlyEnrolled && (alreadyCheckedIn || (scannedSession && !scannedSession.is_active))) {
+      state.pendingQrToken = null;
+      state.pendingQrCourseId = null;
+      return;
+    }
+
     const gpsRequired = !state.activeSession || state.activeSession.gps_required !== 0;
     if (!gpsRequired) {
-      await performStudentCheckIn(state.pendingQrToken);
+      await performStudentCheckIn(initialQrToken, { wasNewlyEnrolled, skipEnrollToast: true, navSeq });
       return;
     }
 
@@ -414,21 +538,29 @@ async function onSignedIn(user, token) {
         geoAlreadyGranted = false;
       }
     }
+    if (state.courseNavSeq !== navSeq) return;
+
     if (geoAlreadyGranted) {
-      await performStudentCheckIn(state.pendingQrToken);
+      await performStudentCheckIn(initialQrToken, { wasNewlyEnrolled, skipEnrollToast: true, navSeq });
       return;
     }
+
+    state.pendingQrToken = initialQrToken;
+    state.pendingQrCourseId = state.activeCourseId;
 
     const resBox = document.getElementById('studentCheckInResult');
     if (resBox) {
       resBox.classList.remove('hidden');
       resBox.className = 'alert alert-info mt-12';
+      const headerLine = wasNewlyEnrolled
+        ? `✅ <strong>Automatically Enrolled in ${escapeCourseHtml(courseLabel)}!</strong><br/>`
+        : `📍 <strong>Session QR Scanned (${escapeCourseHtml(courseLabel)})</strong><br/>`;
       resBox.innerHTML = `
         <div>
-          ✅ <strong>Automatically Enrolled in ${escapeCourseHtml(courseLabel)}!</strong><br/>
+          ${headerLine}
           Tap the button below to trigger the browser GPS permission prompt and verify your classroom attendance:
           <div style="margin-top:10px">
-            <button type="button" class="btn btn-primary btn-block" onclick="window.retryGpsPopupAndCheckIn()">
+            <button type="button" class="btn btn-primary btn-block" onclick="window.retryGpsPopupAndCheckIn(${wasNewlyEnrolled ? 'true' : 'false'})">
               📍 Allow GPS Location &amp; Confirm Attendance Now
             </button>
           </div>
@@ -527,8 +659,13 @@ document.getElementById('btnLogout').addEventListener('click', () => {
   localStorage.removeItem('liveclass_token');
   localStorage.removeItem('liveclass_user');
   if (window.google && google.accounts && google.accounts.id) google.accounts.id.disableAutoSelect();
+  state.courseNavSeq += 1;
+  clearPendingCourseEntryState();
   state.user = null;
-  state.showCoursesScreen = !(state.pendingQrToken || urlParams.get('courseId') || state.pendingPollId);
+  state.activeCourseId = null;
+  state.activeSession = null;
+  clearUrlParams(['qr', 'courseId', 'pollId']);
+  state.showCoursesScreen = true;
   closeSideNav(true);
   document.body.classList.remove('sidebar-collapsed');
   document.getElementById('mobileTopbar')?.classList.add('hidden');
@@ -572,11 +709,10 @@ function renderCoursesDirectoryScreen(listToUse) {
         <span class="hero-icon">📚</span>
         <h3>No Courses Available Yet</h3>
         <p class="text-muted">
-          ${
-            isAdmin
-              ? 'Click "+ New Course" above to create your first course workspace.'
-              : 'You are not enrolled in any courses yet. Scan the lecturer QR code in class to enroll automatically.'
-          }
+          ${isAdmin
+        ? 'Click "+ New Course" above to create your first course workspace.'
+        : 'You are not enrolled in any courses yet. Scan the lecturer QR code in class to enroll automatically.'
+      }
         </p>
       </div>
     `;
@@ -598,11 +734,10 @@ function renderCoursesDirectoryScreen(listToUse) {
             </span>
           </div>
           <h3 class="course-directory-title">${escapeCourseHtml(c.name)}</h3>
-          ${
-            c.description
-              ? `<p class="course-directory-desc text-muted">${escapeCourseHtml(c.description)}</p>`
-              : '<p class="course-directory-desc text-muted">Classroom workspace for attendance, Q&amp;A, live polls, AI summaries &amp; homework.</p>'
-          }
+          ${c.description
+          ? `<p class="course-directory-desc text-muted">${escapeCourseHtml(c.description)}</p>`
+          : '<p class="course-directory-desc text-muted">Classroom workspace for attendance, Q&amp;A, live polls, AI summaries &amp; homework.</p>'
+        }
           <div class="course-directory-footer">
             <div class="course-directory-meta">
               ${enrolledCount !== null ? `<span>👥 ${enrolledCount} Students</span>` : ''}
@@ -618,20 +753,55 @@ function renderCoursesDirectoryScreen(listToUse) {
     .join('');
 }
 
-window.enterCourseFromDirectory = async function (courseId) {
-  state.activeCourseId = Number(courseId);
+async function setActiveCourse(courseId, { replaceUrl = false } = {}) {
+  const nextId = Number(courseId);
+  if (!nextId || Number.isNaN(nextId)) {
+    return window.openCoursesDirectory({ replaceUrl });
+  }
+  const isChangingRoute = state.activeCourseId !== nextId || state.showCoursesScreen;
+  state.courseNavSeq += 1;
+  if (state.activeCourseId !== nextId) {
+    clearPendingCourseEntryState();
+    state.activeSession = null;
+  }
+  state.activeCourseId = nextId;
   state.showCoursesScreen = false;
-  await refreshDashboard();
+  syncBrowserUrl({ replace: replaceUrl || !isChangingRoute });
+  await refreshDashboard({ replaceUrl: true });
+}
+
+window.enterCourseFromDirectory = async function (courseId) {
+  await setActiveCourse(courseId);
 };
 
-window.openCoursesDirectory = async function () {
+window.openCoursesDirectory = async function ({ replaceUrl = false } = {}) {
+  const wasAlreadyOnDirectory = Boolean(state.showCoursesScreen);
+  state.courseNavSeq += 1;
+  clearPendingCourseEntryState();
   state.showCoursesScreen = true;
-  await refreshDashboard();
+  syncBrowserUrl({ replace: replaceUrl || wasAlreadyOnDirectory });
+  await refreshDashboard({ replaceUrl: true });
   closeSideNav(true);
 };
 
-async function refreshDashboard() {
+window.addEventListener('popstate', async () => {
+  const route = parseRouteFromUrl();
+  state.courseNavSeq += 1;
+  clearPendingCourseEntryState();
+  if (route.courseId) {
+    state.activeCourseId = route.courseId;
+    state.showCoursesScreen = false;
+  } else {
+    state.showCoursesScreen = true;
+  }
+  if (state.user) {
+    await refreshDashboard({ replaceUrl: true });
+  }
+});
+
+async function refreshDashboard({ replaceUrl = true } = {}) {
   if (!state.user) return;
+  const loadSeq = ++state.dashboardLoadSeq;
 
   document.getElementById('authScreen').classList.add('hidden');
   document.getElementById('userControls').classList.remove('hidden');
@@ -653,6 +823,8 @@ async function refreshDashboard() {
   // Load courses
   const cRes = await fetch(`/api/courses?userId=${state.user.id}&role=${state.user.role}`);
   const cData = await cRes.json();
+  if (loadSeq !== state.dashboardLoadSeq || !state.user) return;
+
   state.courses = cData.courses || [];
   state.allCourses = cData.allCourses || [];
 
@@ -671,6 +843,8 @@ async function refreshDashboard() {
   if (!preservePendingCourse && (!state.activeCourseId || !listToUse.some((c) => c.id === state.activeCourseId))) {
     state.activeCourseId = listToUse[0]?.id || null;
   }
+
+  syncBrowserUrl({ replace: replaceUrl });
 
   const courseSelect = document.getElementById('courseSelect');
   courseSelect.innerHTML = '';
@@ -704,6 +878,23 @@ async function refreshDashboard() {
     backToCoursesBtn.classList.toggle('active', Boolean(state.showCoursesScreen));
   }
 
+  // Keep only ONE sidebar nav item highlighted at a time (All Courses vs active feature tab)
+  if (state.showCoursesScreen) {
+    document.querySelectorAll('.tab-btn[data-tab], .student-tab-btn[data-stutab]').forEach((b) => {
+      b.classList.remove('active');
+    });
+  } else if (state.user.role === 'ADMIN') {
+    const activePanelId = document.querySelector('.tab-panel.active')?.id || 'admin-attendance';
+    document.querySelectorAll('.tab-btn[data-tab]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.tab === activePanelId);
+    });
+  } else {
+    const activeStuPanelId = document.querySelector('.stu-tab-panel.active')?.id || 'stu-attendance';
+    document.querySelectorAll('.student-tab-btn[data-stutab]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.stutab === activeStuPanelId);
+    });
+  }
+
   renderCoursesDirectoryScreen(listToUse);
 
   if (state.showCoursesScreen) {
@@ -728,13 +919,10 @@ async function refreshDashboard() {
 
 document.getElementById('courseSelect').addEventListener('change', async (e) => {
   if (!e.target.value) {
-    state.showCoursesScreen = true;
-    await refreshDashboard();
+    await window.openCoursesDirectory();
     return;
   }
-  state.activeCourseId = Number(e.target.value);
-  state.showCoursesScreen = false;
-  await refreshDashboard();
+  await setActiveCourse(Number(e.target.value));
 });
 
 document.getElementById('btnBackToCourses')?.addEventListener('click', () => {
@@ -746,7 +934,7 @@ document.getElementById('btnCoursesScreenNewCourse')?.addEventListener('click', 
 });
 
 document.getElementById('btnCoursesScreenScanQr')?.addEventListener('click', () => {
-  document.getElementById('btnSimulateFirstQrScan')?.click();
+  openStudentQrScanPrompt();
 });
 
 // Create New Course Modal
@@ -768,28 +956,36 @@ document.getElementById('createCourseForm').addEventListener('submit', async (e)
   });
   const data = await res.json();
   if (data.course) {
-    state.activeCourseId = data.course.id;
-    state.showCoursesScreen = false;
     document.getElementById('newCourseModal').classList.add('hidden');
     e.target.reset();
-    await refreshDashboard();
+    await setActiveCourse(data.course.id);
   }
 });
 
-// Side Navigation Helpers (Desktop Collapsible Column + Mobile Drawer)
-function applyUiVariant(variant) {
-  const v = ['a', 'b', 'c'].includes(variant) ? variant : 'a';
-  document.body.setAttribute('data-ui-variant', v);
-  localStorage.setItem('liveclass_ui_variant', v);
-  document.querySelectorAll('.ui-variant-btn').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.uivariant === v);
+// Theme Management (Light Mode default + Dark Mode toggle with localStorage persistence)
+function applyTheme(theme) {
+  const t = theme === 'dark' ? 'dark' : 'light';
+  document.documentElement.setAttribute('data-theme', t);
+  try {
+    localStorage.setItem('liveclass_theme', t);
+  } catch (_) { }
+  document.querySelectorAll('[data-theme-toggle]').forEach((btn) => {
+    const label = btn.querySelector('.theme-toggle-label');
+    if (label) label.textContent = t === 'dark' ? 'Light' : 'Dark';
+    btn.setAttribute('aria-pressed', String(t === 'dark'));
+    btn.title = t === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode';
   });
 }
 
-applyUiVariant(localStorage.getItem('liveclass_ui_variant') || 'a');
-document.querySelectorAll('.ui-variant-btn').forEach((btn) => {
-  btn.addEventListener('click', () => applyUiVariant(btn.dataset.uivariant));
+applyTheme(localStorage.getItem('liveclass_theme') || 'light');
+document.querySelectorAll('[data-theme-toggle]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const current = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+    applyTheme(current === 'dark' ? 'light' : 'dark');
+  });
 });
+
+// Side Navigation Helpers (Desktop Collapsible Column + Mobile Drawer)
 
 function isMobileViewport() {
   return window.matchMedia('(max-width: 860px)').matches;
@@ -848,8 +1044,10 @@ document.querySelectorAll('.tab-btn[data-tab]').forEach((btn) => {
     btn.classList.add('active');
     document.getElementById(btn.dataset.tab).classList.add('active');
     if (state.showCoursesScreen) {
+      document.getElementById('btnBackToCourses')?.classList.remove('active');
       state.showCoursesScreen = false;
-      await refreshDashboard();
+      syncBrowserUrl({ replace: false });
+      await refreshDashboard({ replaceUrl: true });
     }
     closeSideNav(true);
   });
@@ -871,8 +1069,10 @@ document.querySelectorAll('.student-tab-btn').forEach((btn) => {
       }
     }
     if (state.showCoursesScreen) {
+      document.getElementById('btnBackToCourses')?.classList.remove('active');
       state.showCoursesScreen = false;
-      await refreshDashboard();
+      syncBrowserUrl({ replace: false });
+      await refreshDashboard({ replaceUrl: true });
     }
     closeSideNav(true);
   });
@@ -882,7 +1082,10 @@ document.querySelectorAll('.student-tab-btn').forEach((btn) => {
 // 4. LECTURER (ADMIN) WORKFLOWS
 // ============================================================================
 async function loadAdminCourseData() {
-  if (!state.activeCourseId) {
+  const loadSeq = ++state.courseDataLoadSeq;
+  const targetCourseId = state.activeCourseId;
+
+  if (!targetCourseId) {
     renderAdminSessionAndPhotoAudit(null);
     populateStudentHistoryDropdown([]);
     renderAttendanceHistoryMatrix({ sessions: [], students: [] });
@@ -894,31 +1097,38 @@ async function loadAdminCourseData() {
   }
 
   const [sesRes, histRes, pollRes, sumRes, assignRes] = await Promise.all([
-    fetch(`/api/courses/${state.activeCourseId}/active-session`),
-    fetch(`/api/courses/${state.activeCourseId}/attendance-history`),
-    fetch(`/api/courses/${state.activeCourseId}/poll?role=ADMIN`),
-    fetch(`/api/courses/${state.activeCourseId}/summaries?role=ADMIN`),
-    fetch(`/api/courses/${state.activeCourseId}/assignments`)
+    fetch(`/api/courses/${targetCourseId}/active-session`),
+    fetch(`/api/courses/${targetCourseId}/attendance-history`),
+    fetch(`/api/courses/${targetCourseId}/poll?role=ADMIN`),
+    fetch(`/api/courses/${targetCourseId}/summaries?role=ADMIN`),
+    fetch(`/api/courses/${targetCourseId}/assignments`)
   ]);
+  if (loadSeq !== state.courseDataLoadSeq || state.activeCourseId !== targetCourseId) return;
 
   const sesData = await sesRes.json();
+  if (loadSeq !== state.courseDataLoadSeq || state.activeCourseId !== targetCourseId) return;
   state.activeSession = sesData.session;
   renderAdminSessionAndPhotoAudit(state.activeSession);
 
   const histData = await histRes.json();
+  if (loadSeq !== state.courseDataLoadSeq || state.activeCourseId !== targetCourseId) return;
   populateStudentHistoryDropdown(histData.students);
   renderAttendanceHistoryMatrix(histData);
 
   await loadAdminQuestionHistory();
+  if (loadSeq !== state.courseDataLoadSeq || state.activeCourseId !== targetCourseId) return;
 
   const pollData = await pollRes.json();
+  if (loadSeq !== state.courseDataLoadSeq || state.activeCourseId !== targetCourseId) return;
   state.activePoll = pollData.poll;
   renderAdminPoll(state.activePoll);
 
   const sumData = await sumRes.json();
+  if (loadSeq !== state.courseDataLoadSeq || state.activeCourseId !== targetCourseId) return;
   renderAdminSummaries(sumData.summaries || []);
 
   const assignData = await assignRes.json();
+  if (loadSeq !== state.courseDataLoadSeq || state.activeCourseId !== targetCourseId) return;
   state.assignments = assignData.assignments || [];
   await renderAdminAssignments(state.assignments);
 }
@@ -1098,7 +1308,7 @@ function buildGpsBlockedHelpHtml(errMessage, isAdmin = false) {
   const retryFn = isAdmin ? 'window.retryAdminGpsAndStartSession()' : 'window.retryGpsPopupAndCheckIn()';
   const iosNote = isIosDevice()
     ? `
-      <div style="margin-top:8px;font-size:0.85rem;background:rgba(255,255,255,0.65);padding:8px 10px;border-radius:8px;border:1px solid rgba(220,38,38,0.25)">
+      <div style="margin-top:8px;font-size:0.85rem;background:var(--surface);color:var(--text);padding:8px 10px;border-radius:8px;border:1px solid var(--danger-border)">
         📱 <strong>Using an iPhone? If the popup does not appear when tapping below:</strong>
         <ol style="margin:4px 0 0 18px;padding:0;line-height:1.45">
           <li>In Safari, tap <strong>aA</strong> (or the site icon in the address bar) &rarr; <strong>Website Settings</strong> &rarr; <strong>Location</strong> &rarr; <strong>Allow</strong>.</li>
@@ -1115,13 +1325,12 @@ function buildGpsBlockedHelpHtml(errMessage, isAdmin = false) {
         <button type="button" class="btn btn-primary" style="flex:1" onclick="${retryFn}">
           🔄 Request GPS Location Permission Again
         </button>
-        ${
-          isAdmin
-            ? `<button type="button" class="btn btn-accent" style="flex:1" onclick="window.startLiveSessionWithoutGps()">
+        ${isAdmin
+      ? `<button type="button" class="btn btn-accent" style="flex:1" onclick="window.startLiveSessionWithoutGps()">
                  🛰️ Start Class Without Location (Photo Verification Only)
                </button>`
-            : ''
-        }
+      : ''
+    }
       </div>
       ${iosNote}
     </div>
@@ -2250,62 +2459,97 @@ document.getElementById('btnExportQuestionsCsv')?.addEventListener('click', () =
 
 window.sendLecturerReply = async function (questionId) {
   const input = document.getElementById(`replyInput_${questionId}`);
-  const replyText = input ? input.value.trim() : '';
+  if (!input || input.dataset.submitting === '1') return;
+  const replyText = input.value.trim();
   if (!replyText) return;
-  await fetch(`/api/questions/${questionId}/reply`, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      replyText,
-      userId: state.user?.id,
-      authorName: state.user?.name || 'Lecturer',
-      authorRole: state.user?.role || 'ADMIN'
-    })
-  });
-  if (input) input.value = '';
-  await loadAdminQuestionHistory();
-};
-
-window.submitQuestionReply = async function (questionId, inputId) {
-  const input = document.getElementById(inputId);
-  const replyText = input ? input.value.trim() : '';
-  if (!replyText) return;
-  await fetch(`/api/questions/${questionId}/replies`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      replyText,
-      userId: state.user?.id,
-      authorName: state.user?.name,
-      authorRole: state.user?.role
-    })
-  });
-  if (input) input.value = '';
-  if (state.user?.role === 'ADMIN') {
+  input.dataset.submitting = '1';
+  try {
+    await fetch(`/api/questions/${questionId}/reply`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        replyText,
+        userId: state.user?.id,
+        authorName: state.user?.name || 'Lecturer',
+        authorRole: state.user?.role || 'ADMIN'
+      })
+    });
+    input.value = '';
     await loadAdminQuestionHistory();
-  } else {
-    await loadStudentCourseData();
+  } finally {
+    delete input.dataset.submitting;
   }
 };
 
-document.getElementById('btnReplyLiveQuestion')?.addEventListener('click', async () => {
+document.getElementById('adminQuestionsList')?.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' || e.isComposing || e.shiftKey || e.altKey) return;
+  const input = e.target.closest('input[id^="replyInput_"]');
+  if (!input) return;
+  e.preventDefault();
+  const questionId = Number(input.id.replace('replyInput_', ''));
+  if (questionId) window.sendLecturerReply(questionId);
+});
+
+window.submitQuestionReply = async function (questionId, inputId) {
+  const input = document.getElementById(inputId);
+  if (!input || input.dataset.submitting === '1') return;
+  const replyText = input.value.trim();
+  if (!replyText) return;
+  input.dataset.submitting = '1';
+  try {
+    await fetch(`/api/questions/${questionId}/replies`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        replyText,
+        userId: state.user?.id,
+        authorName: state.user?.name,
+        authorRole: state.user?.role
+      })
+    });
+    input.value = '';
+    if (state.user?.role === 'ADMIN') {
+      await loadAdminQuestionHistory();
+    } else {
+      await loadStudentCourseData();
+    }
+  } finally {
+    delete input.dataset.submitting;
+  }
+};
+
+async function sendLiveModalReply() {
   const questionId = state.currentLiveModalQuestionId;
   const input = document.getElementById('liveModalReplyInput');
-  const replyText = input ? input.value.trim() : '';
-  if (!questionId || !replyText) return;
-  await fetch(`/api/questions/${questionId}/reply`, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      replyText,
-      userId: state.user?.id,
-      authorName: state.user?.name || 'Lecturer',
-      authorRole: 'ADMIN'
-    })
-  });
-  input.value = '';
-  document.getElementById('liveQuestionModal').classList.add('hidden');
-  await loadAdminQuestionHistory();
+  if (!questionId || !input || input.dataset.submitting === '1') return;
+  const replyText = input.value.trim();
+  if (!replyText) return;
+  input.dataset.submitting = '1';
+  try {
+    await fetch(`/api/questions/${questionId}/reply`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        replyText,
+        userId: state.user?.id,
+        authorName: state.user?.name || 'Lecturer',
+        authorRole: 'ADMIN'
+      })
+    });
+    input.value = '';
+    document.getElementById('liveQuestionModal').classList.add('hidden');
+    await loadAdminQuestionHistory();
+  } finally {
+    delete input.dataset.submitting;
+  }
+}
+
+document.getElementById('btnReplyLiveQuestion')?.addEventListener('click', sendLiveModalReply);
+document.getElementById('liveModalReplyInput')?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.isComposing && !e.shiftKey && !e.altKey) {
+    e.preventDefault();
+    sendLiveModalReply();
+  }
 });
 
 window.dismissQuestion = async function (questionId) {
@@ -3077,27 +3321,26 @@ function renderAssignmentGuidelinesBoxHtml(a) {
   if (!hasRefLink && !hasRefFile && !hasRefContent) return '';
 
   return `
-    <div class="alert alert-info mt-8" style="background:#f8fafc;border:1px solid #cbd5e1;color:#0f172a">
+    <div class="alert alert-info mt-8" style="background:var(--surface-alt);border:1px solid var(--border);color:var(--text)">
       <div><strong>📋 Lecturer Assignment Guidelines &amp; Reference Materials:</strong></div>
       ${hasRefLink
-        ? `<div class="mt-8">🔗 <strong>Instruction Link:</strong> <a href="${a.reference_url}" target="_blank" rel="noopener">${a.reference_url}</a></div>`
-        : ''
-      }
+      ? `<div class="mt-8">🔗 <strong>Instruction Link:</strong> <a href="${a.reference_url}" target="_blank" rel="noopener">${a.reference_url}</a></div>`
+      : ''
+    }
       ${hasRefFile
-        ? `<div class="mt-8">📄 <strong>Instruction File:</strong> ${
-            a.reference_file_data_url
-              ? `<a href="${a.reference_file_data_url}" download="${a.reference_file_name}" class="btn btn-sm btn-outline" style="margin-left:6px">📥 Download ${a.reference_file_name}</a>`
-              : `<span>${a.reference_file_name}</span>`
-          }</div>`
-        : ''
-      }
+      ? `<div class="mt-8">📄 <strong>Instruction File:</strong> ${a.reference_file_data_url
+        ? `<a href="${a.reference_file_data_url}" download="${a.reference_file_name}" class="btn btn-sm btn-outline" style="margin-left:6px">📥 Download ${a.reference_file_name}</a>`
+        : `<span>${a.reference_file_name}</span>`
+      }</div>`
+      : ''
+    }
       ${hasRefContent
-        ? `<details class="mt-8">
-             <summary style="cursor:pointer;font-weight:600;color:#2563eb">👁️ View Instruction File Content / Questions</summary>
+      ? `<details class="mt-8">
+             <summary style="cursor:pointer;font-weight:600;color:var(--primary)">👁️ View Instruction File Content / Questions</summary>
              <div class="markdown-box mt-8" style="max-height:240px;overflow:auto;white-space:pre-wrap">${a.reference_file_content.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</div>
            </details>`
-        : ''
-      }
+      : ''
+    }
     </div>
   `;
 }
@@ -3214,7 +3457,7 @@ async function loadAdminSubmissionsForSelected(assignmentId) {
   if (infoBox) {
     if (selectedAssign) {
       infoBox.innerHTML = `
-        <div class="submission-card" style="background:#f8fafc">
+        <div class="submission-card">
           <div class="card-header">
             <strong>📌 ${selectedAssign.title}</strong>
             <div>
@@ -3256,11 +3499,10 @@ async function loadAdminSubmissionsForSelected(assignmentId) {
           : ''
         }
         ${s.file_name
-          ? `<p>📄 <strong>Uploaded File:</strong> ${s.file_name} ${
-              s.file_data_url
-                ? `<a href="${s.file_data_url}" download="${s.file_name}" class="btn btn-sm btn-outline" style="margin-left:6px">📥 Download</a>`
-                : ''
-            }</p>`
+          ? `<p>📄 <strong>Uploaded File:</strong> ${s.file_name} ${s.file_data_url
+            ? `<a href="${s.file_data_url}" download="${s.file_name}" class="btn btn-sm btn-outline" style="margin-left:6px">📥 Download</a>`
+            : ''
+          }</p>`
           : ''
         }
         ${s.content ? `<div class="markdown-box">${s.content}</div>` : ''}
@@ -3295,43 +3537,53 @@ window.triggerLlmHomeworkAnalysis = async function (submissionId) {
 // 5. STUDENT MOBILE WEB APP WORKFLOWS
 // ============================================================================
 async function loadStudentCourseData() {
+  const loadSeq = ++state.courseDataLoadSeq;
+  const targetCourseId = state.activeCourseId;
+
   renderStudentEnrolledCourses();
-  if (!state.activeCourseId) {
+  if (!targetCourseId) {
     renderStudentSessionCheckIn(null);
     renderStudentPoll(null);
     renderStudentQuestions([]);
     renderStudentSummaries([]);
-    await renderStudentAssignments([]);
+    await renderStudentAssignments([], loadSeq);
     return;
   }
 
   const [sesRes, pollRes, qaRes, sumRes, assignRes] = await Promise.all([
-    fetch(`/api/courses/${state.activeCourseId}/active-session`),
-    fetch(`/api/courses/${state.activeCourseId}/poll?role=STUDENT&studentId=${state.user.id}`),
-    fetch(`/api/courses/${state.activeCourseId}/questions`),
-    fetch(`/api/courses/${state.activeCourseId}/summaries?role=STUDENT`),
-    fetch(`/api/courses/${state.activeCourseId}/assignments`)
+    fetch(`/api/courses/${targetCourseId}/active-session`),
+    fetch(`/api/courses/${targetCourseId}/poll?role=STUDENT&studentId=${state.user.id}`),
+    fetch(`/api/courses/${targetCourseId}/questions`),
+    fetch(`/api/courses/${targetCourseId}/summaries?role=STUDENT`),
+    fetch(`/api/courses/${targetCourseId}/assignments`)
   ]);
+  if (loadSeq !== state.courseDataLoadSeq || state.activeCourseId !== targetCourseId) return;
 
   const sesData = await sesRes.json();
+  if (loadSeq !== state.courseDataLoadSeq || state.activeCourseId !== targetCourseId) return;
   state.activeSession = sesData.session;
   renderStudentSessionCheckIn(state.activeSession);
 
   const pollData = await pollRes.json();
+  if (loadSeq !== state.courseDataLoadSeq || state.activeCourseId !== targetCourseId) return;
   renderStudentPoll(pollData.poll);
 
   const qaData = await qaRes.json();
+  if (loadSeq !== state.courseDataLoadSeq || state.activeCourseId !== targetCourseId) return;
   renderStudentQuestions(qaData.questions || []);
 
   const sumData = await sumRes.json();
+  if (loadSeq !== state.courseDataLoadSeq || state.activeCourseId !== targetCourseId) return;
   renderStudentSummaries(sumData.summaries || []);
 
   const assignData = await assignRes.json();
-  await renderStudentAssignments(assignData.assignments || []);
+  if (loadSeq !== state.courseDataLoadSeq || state.activeCourseId !== targetCourseId) return;
+  await renderStudentAssignments(assignData.assignments || [], loadSeq);
 }
 
 function renderStudentEnrolledCourses() {
   const grid = document.getElementById('studentCoursesGrid');
+  if (!grid) return;
   const list = state.courses || [];
   if (list.length === 0) {
     grid.innerHTML = '<span class="text-muted">No courses enrolled yet — scan the Lecturer QR code to join!</span>';
@@ -3343,7 +3595,7 @@ function renderStudentEnrolledCourses() {
       <div class="course-chip ${c.id === state.activeCourseId ? 'active' : ''}"
            onclick="selectStudentCourse(${c.id})">
         <strong>${c.code} — ${c.name}</strong>
-        <div style="font-size:0.78rem;color:#475569;margin-top:4px">
+        <div style="font-size:0.78rem;color:var(--text-muted);margin-top:4px">
           ${c.active_session_id ? '🟢 Live Lecture Active Now' : '⚪ Offline Mode (Q&A, Summaries, Homework)'}
         </div>
       </div>
@@ -3353,12 +3605,7 @@ function renderStudentEnrolledCourses() {
 }
 
 window.selectStudentCourse = async function (courseId) {
-  state.activeCourseId = courseId;
-  state.showCoursesScreen = false;
-  document.getElementById('courseSelect').value = courseId;
-  document.getElementById('coursesScreen')?.classList.add('hidden');
-  document.getElementById('studentDashboard').classList.remove('hidden');
-  await loadStudentCourseData();
+  await setActiveCourse(courseId);
 };
 
 function renderStudentSessionCheckIn(session) {
@@ -3388,18 +3635,27 @@ function renderStudentSessionCheckIn(session) {
   btn.disabled = false;
 }
 
-async function performStudentCheckIn(qrTokenOverride = null) {
-  const rawQrToken = qrTokenOverride || state.pendingQrToken || null;
+async function performStudentCheckIn(qrTokenOverride = null, options = {}) {
+  const navSeq = options.navSeq !== undefined ? options.navSeq : state.courseNavSeq;
+  const pendingTokenForCurrentCourse =
+    state.pendingQrToken &&
+      (!state.pendingQrCourseId || Number(state.pendingQrCourseId) === Number(state.activeCourseId))
+      ? state.pendingQrToken
+      : null;
+  const rawQrToken = qrTokenOverride || pendingTokenForCurrentCourse || null;
   const effectiveQrToken = rawQrToken ? extractClientQrToken(rawQrToken) : null;
+  if (effectiveQrToken) {
+    clearUrlParams(['qr']);
+  }
   const initialGpsRequired = !state.activeSession || state.activeSession.gps_required !== 0 || Boolean(effectiveQrToken);
 
   // Trigger navigator.geolocation synchronously on the very first line of the click handler
   // so mobile Safari/Chrome treats it as an immediate user gesture and shows the OS permission popup!
   const safeGpsPromise = initialGpsRequired
     ? getDeviceGpsPosition(10000).then(
-        (coords) => ({ coords, error: null }),
-        (error) => ({ coords: null, error })
-      )
+      (coords) => ({ coords, error: null }),
+      (error) => ({ coords: null, error })
+    )
     : Promise.resolve({ coords: null, error: null });
 
   const resBox = document.getElementById('studentCheckInResult');
@@ -3408,8 +3664,10 @@ async function performStudentCheckIn(qrTokenOverride = null) {
 
   // Step 1: If a QR token was scanned/entered, enroll the student in the course immediately!
   let enrollResult = null;
+  let wasNewlyEnrolled = Boolean(options.wasNewlyEnrolled);
   if (effectiveQrToken) {
-    enrollResult = await enrollStudentViaQrToken(effectiveQrToken);
+    enrollResult = await enrollStudentViaQrToken(effectiveQrToken, navSeq);
+    if (state.courseNavSeq !== navSeq) return;
     if (enrollResult && enrollResult.error) {
       if (resBox) {
         resBox.classList.remove('hidden');
@@ -3419,10 +3677,26 @@ async function performStudentCheckIn(qrTokenOverride = null) {
       showInAppPushToast('❌ QR Scan Failed', enrollResult.error, 'urgent');
       return;
     }
+    if (enrollResult?.newlyEnrolled) {
+      wasNewlyEnrolled = true;
+      if (!options.skipEnrollToast && enrollResult.course) {
+        const courseLabel = `${enrollResult.course.code} — ${enrollResult.course.name}`;
+        showInAppPushToast(
+          `✅ Enrolled in ${enrollResult.course.code}!`,
+          `You have been automatically enrolled in "${courseLabel}" via the lecture QR code.`,
+          'reply'
+        );
+      }
+    }
     if (enrollResult && enrollResult.course) {
-      state.activeCourseId = Number(enrollResult.course.id);
+      const enrolledCourseId = Number(enrollResult.course.id);
+      const isChangingRoute = state.activeCourseId !== enrolledCourseId || state.showCoursesScreen;
+      state.activeCourseId = enrolledCourseId;
+      state.pendingQrCourseId = enrolledCourseId;
       state.showCoursesScreen = false;
-      await refreshDashboard();
+      syncBrowserUrl({ replace: !isChangingRoute });
+      await refreshDashboard({ replaceUrl: true });
+      if (state.courseNavSeq !== navSeq) return;
     }
   }
 
@@ -3444,6 +3718,7 @@ async function performStudentCheckIn(qrTokenOverride = null) {
   let studentGps = null;
   if (gpsRequired) {
     const gpsOutcome = await safeGpsPromise;
+    if (state.courseNavSeq !== navSeq) return;
     if (gpsOutcome.error) {
       const gpsErr = gpsOutcome.error;
       // Check if the scanned QR token belongs to a session where gps_required is disabled on the server
@@ -3461,18 +3736,24 @@ async function performStudentCheckIn(qrTokenOverride = null) {
           })
         });
         const fallbackData = await fallbackRes.json();
+        if (state.courseNavSeq !== navSeq) return;
         if (fallbackRes.ok && fallbackData.checkIn) {
           state.pendingQrToken = null;
+          state.pendingQrCourseId = null;
           const c = fallbackData.checkIn;
+          const newlyEnrolledFlag = wasNewlyEnrolled || Boolean(c.newly_enrolled);
           if (c.course_id) {
-            state.activeCourseId = c.course_id;
+            state.activeCourseId = Number(c.course_id);
             state.showCoursesScreen = false;
           }
-          await refreshDashboard();
+          await refreshDashboard({ replaceUrl: true });
+          if (state.courseNavSeq !== navSeq) return;
           if (resBox) {
             resBox.classList.remove('hidden');
             resBox.className = 'alert alert-success mt-12';
-            resBox.innerHTML = `✅ <strong>Enrolled &amp; Attendance Confirmed (Location Check Disabled by Lecturer)!</strong> Verification is performed via QR &amp; Classroom Photo Headcount.`;
+            resBox.innerHTML = newlyEnrolledFlag
+              ? `✅ <strong>Enrolled &amp; Attendance Confirmed (Location Check Disabled by Lecturer)!</strong> Verification is performed via QR &amp; Classroom Photo Headcount.`
+              : `✅ <strong>Attendance Confirmed (Location Check Disabled by Lecturer)!</strong> Verification is performed via QR &amp; Classroom Photo Headcount.`;
           }
           if (btn) {
             btn.disabled = false;
@@ -3481,22 +3762,27 @@ async function performStudentCheckIn(qrTokenOverride = null) {
           return;
         }
         if (fallbackData && fallbackData.course_id) {
-          state.activeCourseId = Number(fallbackData.course_id);
+          const fallbackCourseId = Number(fallbackData.course_id);
+          state.activeCourseId = fallbackCourseId;
           state.showCoursesScreen = false;
           state.pendingQrToken = effectiveQrToken;
-          await refreshDashboard();
+          state.pendingQrCourseId = fallbackCourseId;
+          await refreshDashboard({ replaceUrl: true });
+          if (state.courseNavSeq !== navSeq) return;
         }
       } catch {
         /* fall through to standard GPS error message */
       }
 
+      if (state.courseNavSeq !== navSeq) return;
       if (btn) {
         btn.disabled = !state.activeSession || !state.activeSession.is_active;
         btn.textContent = prevBtnText;
       }
-      const enrolledBanner = enrollResult?.course
-        ? `<div style="margin-bottom:8px;color:#15803d">✅ <strong>Automatically Enrolled in ${escapeCourseHtml(enrollResult.course.code)} — ${escapeCourseHtml(enrollResult.course.name)}!</strong></div>`
-        : '';
+      const enrolledBanner =
+        wasNewlyEnrolled && enrollResult?.course
+          ? `<div style="margin-bottom:8px;color:var(--success)">✅ <strong>Automatically Enrolled in ${escapeCourseHtml(enrollResult.course.code)} — ${escapeCourseHtml(enrollResult.course.name)}!</strong></div>`
+          : '';
       if (resBox) {
         resBox.classList.remove('hidden');
         resBox.className = 'alert alert-danger mt-12';
@@ -3521,12 +3807,14 @@ async function performStudentCheckIn(qrTokenOverride = null) {
       })
     });
     const data = await res.json();
+    if (state.courseNavSeq !== navSeq) return;
 
     if (data.error) {
       if (data.course_id) {
         state.activeCourseId = Number(data.course_id);
         state.showCoursesScreen = false;
-        await refreshDashboard();
+        await refreshDashboard({ replaceUrl: true });
+        if (state.courseNavSeq !== navSeq) return;
       }
       if (resBox) {
         resBox.classList.remove('hidden');
@@ -3537,18 +3825,23 @@ async function performStudentCheckIn(qrTokenOverride = null) {
     }
 
     state.pendingQrToken = null;
+    state.pendingQrCourseId = null;
     const c = data.checkIn;
+    const newlyEnrolledFlag = wasNewlyEnrolled || Boolean(c.newly_enrolled);
     if (c.course_id) {
-      state.activeCourseId = c.course_id;
+      state.activeCourseId = Number(c.course_id);
       state.showCoursesScreen = false;
     }
-    await refreshDashboard();
+    await refreshDashboard({ replaceUrl: true });
+    if (state.courseNavSeq !== navSeq) return;
 
     if (!c.gps_required) {
       if (resBox) {
         resBox.classList.remove('hidden');
         resBox.className = 'alert alert-success mt-12';
-        resBox.innerHTML = `✅ <strong>Enrolled &amp; Attendance Confirmed (Location Check Disabled by Lecturer)!</strong> Verification is performed via QR &amp; Classroom Photo Headcount.`;
+        resBox.innerHTML = newlyEnrolledFlag
+          ? `✅ <strong>Enrolled &amp; Attendance Confirmed (Location Check Disabled by Lecturer)!</strong> Verification is performed via QR &amp; Classroom Photo Headcount.`
+          : `✅ <strong>Attendance Confirmed (Location Check Disabled by Lecturer)!</strong> Verification is performed via QR &amp; Classroom Photo Headcount.`;
       }
       return;
     }
@@ -3560,25 +3853,32 @@ async function performStudentCheckIn(qrTokenOverride = null) {
       if (resBox) {
         resBox.classList.remove('hidden');
         resBox.className = 'alert alert-success mt-12';
-        resBox.innerHTML = `✅ <strong>Attendance Verified &amp; Enrolled (QR + GPS)!</strong> Measured GPS distance to lecturer is <strong>${c.distance_meters}m</strong> (within ${c.max_distance_meters}m classroom limit) • Coords: ${coordsText}${autoCenterNote}.`;
+        resBox.innerHTML = newlyEnrolledFlag
+          ? `✅ <strong>Attendance Verified &amp; Enrolled (QR + GPS)!</strong> Measured GPS distance to lecturer is <strong>${c.distance_meters}m</strong> (within ${c.max_distance_meters}m classroom limit) • Coords: ${coordsText}${autoCenterNote}.`
+          : `✅ <strong>Attendance Verified (QR + GPS)!</strong> Measured GPS distance to lecturer is <strong>${c.distance_meters}m</strong> (within ${c.max_distance_meters}m classroom limit) • Coords: ${coordsText}${autoCenterNote}.`;
       }
     } else {
       if (resBox) {
         resBox.classList.remove('hidden');
         resBox.className = 'alert alert-danger mt-12';
-        resBox.innerHTML = `✅ <strong>Enrolled in Course</strong> • 🚨 <strong>GPS Proximity Failed (${c.status})!</strong> Your measured distance is <strong>${c.distance_meters}m</strong> from the lecturer (max allowed: ${c.max_distance_meters}m) • Coords: ${coordsText}.`;
+        resBox.innerHTML = newlyEnrolledFlag
+          ? `✅ <strong>Enrolled in Course</strong> • 🚨 <strong>GPS Proximity Failed (${c.status})!</strong> Your measured distance is <strong>${c.distance_meters}m</strong> from the lecturer (max allowed: ${c.max_distance_meters}m) • Coords: ${coordsText}.`
+          : `🚨 <strong>GPS Proximity Failed (${c.status})!</strong> Your measured distance is <strong>${c.distance_meters}m</strong> from the lecturer (max allowed: ${c.max_distance_meters}m) • Coords: ${coordsText}.`;
       }
     }
   } finally {
-    if (btn) {
+    if (state.courseNavSeq === navSeq && btn) {
       btn.disabled = !state.activeSession || !state.activeSession.is_active;
       btn.textContent = prevBtnText;
     }
   }
 }
 
-window.retryGpsPopupAndCheckIn = function () {
-  performStudentCheckIn(state.pendingQrToken || null);
+window.retryGpsPopupAndCheckIn = function (wasNewlyEnrolled = false) {
+  performStudentCheckIn(state.pendingQrToken || null, {
+    wasNewlyEnrolled: Boolean(wasNewlyEnrolled),
+    skipEnrollToast: true
+  });
 };
 
 document.getElementById('btnStudentCheckIn').addEventListener('click', () => performStudentCheckIn());
@@ -3598,7 +3898,7 @@ function getDefaultSuggestedQrToken() {
   return state.activeSession?.qr_token || '';
 }
 
-document.getElementById('btnSimulateFirstQrScan').addEventListener('click', async () => {
+async function openStudentQrScanPrompt() {
   const suggestedToken = getDefaultSuggestedQrToken();
   const token = prompt(
     'Enter or paste Session QR Token or QR Link (auto-enrolls you in the course & checks you in):',
@@ -3607,7 +3907,9 @@ document.getElementById('btnSimulateFirstQrScan').addEventListener('click', asyn
   if (token && token.trim()) {
     await performStudentCheckIn(token.trim());
   }
-});
+}
+
+document.getElementById('btnSimulateFirstQrScan')?.addEventListener('click', openStudentQrScanPrompt);
 
 // Student Multiple-Choice Poll Voting (Confirmation only; results only on Lecturer Projector)
 state.studentPollSelections = {};
@@ -3729,27 +4031,52 @@ window.submitStudentVote = async function (pollId, optionIndex) {
 };
 
 // Student Live & Offline Q&A
+let isSubmittingStudentQuestion = false;
 document.getElementById('studentAskForm').addEventListener('submit', async (e) => {
   e.preventDefault();
+  if (isSubmittingStudentQuestion) return;
   // Request OS notification permission right inside the user submit gesture so student receives reply push!
   ensureNotificationPermission(true);
 
-  const content = document.getElementById('studentQuestionInput').value.trim();
+  const input = document.getElementById('studentQuestionInput');
+  const content = input.value.trim();
+  if (!content) return;
   const isAnonymous = document.getElementById('studentAnonCheckbox').checked;
 
-  await fetch('/api/questions', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      courseId: state.activeCourseId,
-      sessionId: state.activeSession?.is_active ? state.activeSession.id : null,
-      studentId: state.user.id,
-      content,
-      isAnonymous
-    })
-  });
-  document.getElementById('studentQuestionInput').value = '';
-  await loadStudentCourseData();
+  isSubmittingStudentQuestion = true;
+  try {
+    await fetch('/api/questions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        courseId: state.activeCourseId,
+        sessionId: state.activeSession?.is_active ? state.activeSession.id : null,
+        studentId: state.user.id,
+        content,
+        isAnonymous
+      })
+    });
+    input.value = '';
+    await loadStudentCourseData();
+  } finally {
+    isSubmittingStudentQuestion = false;
+  }
+});
+
+document.getElementById('studentQuestionInput')?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing) {
+    e.preventDefault();
+    document.getElementById('studentAskForm')?.requestSubmit();
+  }
+});
+
+document.getElementById('studentQuestionsFeed')?.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' || e.isComposing || e.shiftKey || e.altKey) return;
+  const input = e.target.closest('input[id^="stuReplyInput_"]');
+  if (!input) return;
+  e.preventDefault();
+  const questionId = Number(input.id.replace('stuReplyInput_', ''));
+  if (questionId) window.submitQuestionReply(questionId, input.id);
 });
 
 function renderStudentQuestions(questions) {
@@ -3810,9 +4137,10 @@ function renderStudentSummaries(summaries) {
 }
 
 // Student Configurable Homework & On-Demand LLM Review + Peer Comparison
-async function renderStudentAssignments(assignments) {
+async function renderStudentAssignments(assignments, expectedLoadSeq = null) {
   const container = document.getElementById('studentAssignmentsList');
   if (assignments.length === 0) {
+    if (expectedLoadSeq !== null && expectedLoadSeq !== state.courseDataLoadSeq) return;
     container.innerHTML = '<p class="card-desc">No homework assignments opened for this course yet.</p>';
     return;
   }
@@ -3821,6 +4149,7 @@ async function renderStudentAssignments(assignments) {
   for (const a of assignments) {
     const subRes = await fetch(`/api/assignments/${a.id}/submissions`);
     const subData = await subRes.json();
+    if (expectedLoadSeq !== null && expectedLoadSeq !== state.courseDataLoadSeq) return;
     const allSubs = subData.submissions || [];
     const mySub = allSubs.find((s) => s.student_id === state.user.id);
 
@@ -3873,14 +4202,14 @@ async function renderStudentAssignments(assignments) {
             `
         : ''
       }
-          <div class="form-split">
-            <button type="submit" class="btn btn-primary" ${isPastDue ? 'disabled' : ''}>
-              ${isPastDue ? '⛔ Submission Closed (Past Due Date)' : '💾 Save / Submit My Assignment'}
+          <div class="hw-submit-actions">
+            <button type="submit" class="btn btn-primary btn-block" ${isPastDue ? 'disabled' : ''}>
+              ${isPastDue ? '⛔ Submission Closed' : '💾 Save / Submit My Assignment'}
             </button>
             ${mySub
         ? `
-                <button type="button" class="btn btn-accent" onclick="triggerLlmHomeworkAnalysis(${mySub.id})">
-                  🤖 Get AI Grade &amp; Review (Based on Guidelines &amp; ${allSubs.length} Peers)
+                <button type="button" class="btn btn-accent btn-block" onclick="triggerLlmHomeworkAnalysis(${mySub.id})">
+                  🤖 Get AI Grade &amp; Review
                 </button>
               `
         : ''
@@ -4199,13 +4528,6 @@ socket.on('session:updated', async (session) => {
     } else {
       renderStudentSessionCheckIn(state.activeSession);
     }
-  }
-});
-
-socket.on('user:updated', async (payload) => {
-  if (!state.user || !payload) return;
-  if (Number(payload.userId) === Number(state.user.id)) {
-    await refreshDashboard();
   }
 });
 

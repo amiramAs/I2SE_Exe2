@@ -328,20 +328,27 @@ function umTabIsOpen() {
 }
 
 // Live updates: role/enrollment changes apply immediately to the affected user's open browser.
-socket.on('user:updated', async ({ userId }) => {
-  if (!state.user) return;
-  if (userId === state.user.id) {
+socket.on('user:updated', async (payload) => {
+  if (!state.user || !payload) return;
+  const userId = Number(payload.userId);
+  if (userId === Number(state.user.id)) {
     const token = localStorage.getItem('liveclass_token');
     const res = await fetch('/api/auth/me', { headers: { Authorization: `Bearer ${token}` } });
+    if (!state.user) return;
     if (res.ok) {
       const { user } = await res.json();
+      if (!state.user) return;
       const roleChanged = user.role !== state.user.role;
       state.user = user;
-      await refreshDashboard();
+      if (!state.qrEnrollDepth) {
+        await refreshDashboard();
+      }
       if (roleChanged) alert(`Your role was changed to ${user.role} by an administrator.`);
+    } else if (!state.qrEnrollDepth) {
+      await refreshDashboard();
     }
   }
-  if (state.user.role === 'ADMIN' && umTabIsOpen()) loadUsersAdmin();
+  if (state.user && state.user.role === 'ADMIN' && umTabIsOpen()) loadUsersAdmin();
 });
 
 // Keep activity fresh while the tab is open

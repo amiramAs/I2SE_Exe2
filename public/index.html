@@ -4,7 +4,21 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>LiveClass AI — Simple Classroom Tool</title>
+  <title>LiveClass AI — Interactive Classroom Platform</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet"
+    href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" />
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('liveclass_theme');
+        document.documentElement.setAttribute('data-theme', saved === 'dark' ? 'dark' : 'light');
+      } catch (e) {
+        document.documentElement.setAttribute('data-theme', 'light');
+      }
+    })();
+  </script>
   <link rel="stylesheet" href="styles.css" />
   <script src="/socket.io/socket.io.js"></script>
   <!-- Official Google Identity Services (GSI) for real 1-Click Google Account Login -->
@@ -54,11 +68,39 @@
        CLEAN SIGN-IN SCREEN
        ======================================================================== -->
   <main id="authScreen" class="auth-container">
+    <button type="button" class="theme-toggle-btn auth-theme-toggle" data-theme-toggle aria-label="Toggle dark mode"
+      title="Switch Light / Dark Mode">
+      <svg class="icon-svg icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+      </svg>
+      <svg class="icon-svg icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="4" />
+        <path d="M12 2v2" />
+        <path d="M12 20v2" />
+        <path d="m4.93 4.93 1.41 1.41" />
+        <path d="m17.66 17.66 1.41 1.41" />
+        <path d="M2 12h2" />
+        <path d="M20 12h2" />
+        <path d="m6.34 17.66-1.41 1.41" />
+        <path d="m19.07 4.93-1.41 1.41" />
+      </svg>
+      <span class="theme-toggle-label">Dark</span>
+    </button>
+
     <div class="auth-card">
       <div class="auth-hero">
-        <span class="hero-icon">🎓</span>
+        <span class="hero-icon-badge" aria-hidden="true">
+          <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z" />
+            <path d="M22 10v6" />
+            <path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5" />
+          </svg>
+        </span>
         <h2>LiveClass AI</h2>
-        <p>Sign in to enter your classroom.</p>
+        <p>Sign in to enter your interactive classroom.</p>
       </div>
 
       <div id="qrScanNotice" class="alert alert-info hidden"></div>
@@ -116,11 +158,25 @@
       <div class="sidebar-top">
         <div class="sidebar-brand-row">
           <div class="brand">
-            <span class="brand-logo">🎓</span>
+            <span class="brand-logo" aria-hidden="true">
+              <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z" />
+                <path d="M22 10v6" />
+                <path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5" />
+              </svg>
+            </span>
             <h1>LiveClass AI</h1>
           </div>
           <button type="button" class="sidebar-close-btn" data-close-sidenav aria-label="Collapse Menu"
-            title="Hide sidebar">✕</button>
+            title="Hide sidebar">
+            <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect width="18" height="18" x="3" y="3" rx="2" />
+              <path d="M9 3v18" />
+              <path d="m16 15-3-3 3-3" />
+            </svg>
+          </button>
         </div>
 
         <!-- Course Workspace Switcher inside Sidebar -->
@@ -139,35 +195,82 @@
 
         <!-- Return to Courses Overview Screen -->
         <button id="btnBackToCourses" type="button" class="tab-btn" style="margin-bottom:6px">
-          <span class="tab-icon">📚</span>
+          <span class="tab-icon" aria-hidden="true">
+            <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round" stroke-linejoin="round">
+              <rect width="7" height="7" x="3" y="3" rx="1.5" />
+              <rect width="7" height="7" x="14" y="3" rx="1.5" />
+              <rect width="7" height="7" x="14" y="14" rx="1.5" />
+              <rect width="7" height="7" x="3" y="14" rx="1.5" />
+            </svg>
+          </span>
           <span class="tab-label">All Courses</span>
         </button>
 
         <!-- Lecturer 6 Feature Tabs -->
         <nav class="feature-tabs admin-only">
           <button class="tab-btn active" data-tab="admin-attendance">
-            <span class="tab-icon">📍</span>
+            <span class="tab-icon" aria-hidden="true">
+              <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0" />
+                <circle cx="12" cy="10" r="3" />
+              </svg>
+            </span>
             <span class="tab-label">Attendance</span>
           </button>
           <button class="tab-btn" data-tab="admin-qa">
-            <span class="tab-icon">💬</span>
+            <span class="tab-icon" aria-hidden="true">
+              <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" />
+              </svg>
+            </span>
             <span class="tab-label">Questions</span>
             <span id="adminQaBadge" class="badge">0</span>
           </button>
           <button class="tab-btn" data-tab="admin-polls">
-            <span class="tab-icon">📊</span>
+            <span class="tab-icon" aria-hidden="true">
+              <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 3v16a2 2 0 0 0 2 2h16" />
+                <path d="M18 17V9" />
+                <path d="M13 17V5" />
+                <path d="M8 17v-3" />
+              </svg>
+            </span>
             <span class="tab-label">Polls</span>
           </button>
           <button class="tab-btn" data-tab="admin-summary">
-            <span class="tab-icon">🎙️</span>
+            <span class="tab-icon" aria-hidden="true">
+              <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                <line x1="12" x2="12" y1="19" y2="22" />
+              </svg>
+            </span>
             <span class="tab-label">Lecture Summary</span>
           </button>
           <button class="tab-btn" data-tab="admin-homework">
-            <span class="tab-icon">📂</span>
+            <span class="tab-icon" aria-hidden="true">
+              <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2" />
+              </svg>
+            </span>
             <span class="tab-label">Homework</span>
           </button>
           <button class="tab-btn" data-tab="admin-users">
-            <span class="tab-icon">👥</span>
+            <span class="tab-icon" aria-hidden="true">
+              <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                <circle cx="9" cy="7" r="4" />
+                <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+                <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+              </svg>
+            </span>
             <span class="tab-label">Users</span>
           </button>
         </nav>
@@ -175,24 +278,57 @@
         <!-- Student 5 Feature Tabs -->
         <nav class="feature-tabs student-only hidden">
           <button class="student-tab-btn active" data-stutab="stu-attendance">
-            <span class="tab-icon">📍</span>
+            <span class="tab-icon" aria-hidden="true">
+              <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0" />
+                <circle cx="12" cy="10" r="3" />
+              </svg>
+            </span>
             <span class="tab-label">Attendance</span>
           </button>
           <button class="student-tab-btn" data-stutab="stu-qa">
-            <span class="tab-icon">💬</span>
+            <span class="tab-icon" aria-hidden="true">
+              <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" />
+              </svg>
+            </span>
             <span class="tab-label">Ask Question</span>
             <span id="studentQaBadge" class="badge hidden">0</span>
           </button>
           <button class="student-tab-btn" data-stutab="stu-polls">
-            <span class="tab-icon">📊</span>
+            <span class="tab-icon" aria-hidden="true">
+              <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 3v16a2 2 0 0 0 2 2h16" />
+                <path d="M18 17V9" />
+                <path d="M13 17V5" />
+                <path d="M8 17v-3" />
+              </svg>
+            </span>
             <span class="tab-label">Poll</span>
           </button>
           <button class="student-tab-btn" data-stutab="stu-summary">
-            <span class="tab-icon">📝</span>
+            <span class="tab-icon" aria-hidden="true">
+              <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" />
+                <path d="M14 2v4a2 2 0 0 0 2 2h4" />
+                <path d="M10 9H8" />
+                <path d="M16 13H8" />
+                <path d="M16 17H8" />
+              </svg>
+            </span>
             <span class="tab-label">Summaries</span>
           </button>
           <button class="student-tab-btn" data-stutab="stu-homework">
-            <span class="tab-icon">📂</span>
+            <span class="tab-icon" aria-hidden="true">
+              <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2" />
+              </svg>
+            </span>
             <span class="tab-label">Homework</span>
           </button>
         </nav>
@@ -208,6 +344,26 @@
           </div>
         </div>
         <div class="sidebar-footer-actions">
+          <button type="button" class="btn btn-sm btn-outline theme-toggle-btn" data-theme-toggle
+            aria-label="Toggle dark mode" title="Switch Light / Dark Mode">
+            <svg class="icon-svg icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+            </svg>
+            <svg class="icon-svg icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2" />
+              <path d="M12 20v2" />
+              <path d="m4.93 4.93 1.41 1.41" />
+              <path d="m17.66 17.66 1.41 1.41" />
+              <path d="M2 12h2" />
+              <path d="M20 12h2" />
+              <path d="m6.34 17.66-1.41 1.41" />
+              <path d="m19.07 4.93-1.41 1.41" />
+            </svg>
+            <span class="theme-toggle-label">Dark</span>
+          </button>
           <button id="btnLogout" class="btn btn-sm btn-outline">Sign Out</button>
         </div>
       </div>
@@ -220,11 +376,42 @@
         <div class="brand">
           <button type="button" id="btnToggleSideNav" class="hamburger-btn" aria-label="Toggle Menu"
             title="Toggle navigation menu">
-            <span class="hamburger-icon">☰</span>
+            <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="4" x2="20" y1="6" y2="6" />
+              <line x1="4" x2="20" y1="12" y2="12" />
+              <line x1="4" x2="20" y1="18" y2="18" />
+            </svg>
           </button>
-          <span class="brand-logo">🎓</span>
+          <span class="brand-logo" aria-hidden="true">
+            <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"
+              stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z" />
+              <path d="M22 10v6" />
+              <path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5" />
+            </svg>
+          </span>
           <h1>LiveClass AI</h1>
         </div>
+        <button type="button" class="hamburger-btn theme-toggle-btn theme-toggle-icon-only" data-theme-toggle
+          aria-label="Toggle dark mode" title="Switch Light / Dark Mode">
+          <svg class="icon-svg icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+          </svg>
+          <svg class="icon-svg icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 2v2" />
+            <path d="M12 20v2" />
+            <path d="m4.93 4.93 1.41 1.41" />
+            <path d="m17.66 17.66 1.41 1.41" />
+            <path d="M2 12h2" />
+            <path d="M20 12h2" />
+            <path d="m6.34 17.66-1.41 1.41" />
+            <path d="m19.07 4.93-1.41 1.41" />
+          </svg>
+        </button>
       </header>
 
       <!-- ====================================================================
@@ -299,7 +486,8 @@
               <span id="lecturerGpsDisplay" class="text-muted"></span>
             </div>
             <div class="row-actions session-launch-bar" style="flex-wrap:wrap;gap:8px">
-              <label for="newSessionRadius" class="text-muted" style="font-size:0.85rem;font-weight:600;display:flex;align-items:center;gap:6px">
+              <label for="newSessionRadius" class="text-muted"
+                style="font-size:0.85rem;font-weight:600;display:flex;align-items:center;gap:6px">
                 <span>📏 Radius (m):</span>
                 <input type="number" id="newSessionRadius" value="60" min="10" max="5000" style="width:78px"
                   title="Allowed GPS Deviation Radius in Meters" />
@@ -319,15 +507,15 @@
 
           <!-- Row 2: 3 Standalone KPI Metric Cards -->
           <div class="kpi-strip">
-            <div class="kpi-box">
+            <div class="kpi-box kpi-cobalt">
               <span class="kpi-label">Registered Students</span>
               <span id="kpiRegisteredCount" class="kpi-value">0</span>
             </div>
-            <div class="kpi-box">
+            <div class="kpi-box kpi-coral">
               <span class="kpi-label">Detected in Photo</span>
               <span id="kpiPhotoCount" class="kpi-value">—</span>
             </div>
-            <div class="kpi-box">
+            <div class="kpi-box kpi-mint">
               <span class="kpi-label">Audit Verification</span>
               <span id="kpiAuditStatus" class="kpi-value kpi-status">OK</span>
             </div>
@@ -512,8 +700,8 @@
           <div class="page-header-card">
             <div>
               <h2>🎙️ AI Lecture Recording &amp; Summary</h2>
-              <p class="text-muted">Record audio in class or upload a recording/transcript to generate structured AI
-                summaries enriched with live student Q&amp;A.</p>
+              <p class="text-muted">Record audio in class or upload an audio/video recording or transcript to generate
+                structured AI summaries with Markdown &amp; LaTeX math.</p>
             </div>
           </div>
 
@@ -632,15 +820,6 @@
            STUDENT VIEW — BENTO GRID WORKSPACE
            ==================================================================== -->
       <main id="studentDashboard" class="dashboard-main-content hidden">
-        <!-- Simple Course Selector Chips -->
-        <div class="page-header-card student-courses-bar">
-          <div>
-            <span class="sidebar-section-label">My Courses</span>
-            <div id="studentCoursesGrid" class="student-courses-grid mt-8"></div>
-          </div>
-          <button id="btnSimulateFirstQrScan" class="btn btn-sm btn-outline">📷 Scan Course QR</button>
-        </div>
-
         <!-- STUDENT TAB 1: ATTENDANCE -->
         <section id="stu-attendance" class="stu-tab-panel active">
           <div class="card">

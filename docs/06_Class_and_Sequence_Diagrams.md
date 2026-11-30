@@ -56,7 +56,7 @@ classDiagram
         +updatePhotoHeadcount(sessionId: number, count: number, photoDataUrl: string) PhotoAuditResult
         +toggleManualAttendance(sessionId: number, studentId: number, status: string) AttendanceRecord
         +getCourseAttendanceHistory(courseId: number, filterStudentId: number) AttendanceHistoryReport
-        +exportAttendanceCSV(courseId: number, sessionId: number) string
+        +exportAttendanceCSV(courseId: number, filterStudentId: number) string
     }
 
     class QAService {
@@ -79,12 +79,18 @@ classDiagram
         +castVote(pollId: number, studentId: number, optionSelection: number|number[]) VoteConfirmation
         +getActivePollForStudent(courseId: number, studentId: number) StudentPollView
         +getPollForLecturer(pollId: number) PollResults
+        +getActivePollForLecturerByCourse(courseId: number) PollResults
     }
 
     class LLMService {
+        -DatabaseSync db
         -string apiKey
-        +constructor(apiKey: string)
+        -string lastProvider
+        +constructor(dbManager: DatabaseManager, apiKey: string)
         +generateLectureSummary(params: SummaryRequest) LectureSummary
+        +getSummaryById(summaryId: number) LectureSummary
+        +publishLectureSummary(summaryId: number, updatedMarkdown: string, updatedTitle: string) LectureSummary
+        +getSummariesForCourse(courseId: number, role: string) LectureSummary[]
         +detectPeopleInClassroomPhoto(imageBase64: string, clientDetectedCount: number) PhotoDetectionResult
         +countPeopleInClassroomPhoto(imageBase64: string, clientDetectedCount: number) number
         +reviewAndCompareHomework(targetSubmission: Submission, peerSubmissions: Submission[], assignment: Assignment) HomeworkLLMFeedback
@@ -119,6 +125,7 @@ classDiagram
     AttendanceService --> DatabaseManager : uses
     QAService --> DatabaseManager : uses
     PollService --> DatabaseManager : uses
+    LLMService --> DatabaseManager : uses
     HomeworkService --> DatabaseManager : uses
     HomeworkService --> LLMService : delegates AI analysis
     UserManagementService --> DatabaseManager : uses
@@ -145,7 +152,7 @@ sequenceDiagram
 
     Student->>Server: 1. Scans QR Link / Enters QR Token (POST /api/attendance/enroll-qr)
     Server->>AttSvc: enrollStudentByQrToken(qrToken, studentId) [extractQrToken + enrollStudent]
-    AttSvc-->>Student: 200 OK {enrolled: true, course, session} (Switches UI directly to Course)
+    AttSvc-->>Student: 200 OK {enrolled: true, newlyEnrolled, alreadyEnrolled, course, session} (Switches UI directly to Course)
     Server-->>LecturerPC: Socket.IO emit("attendance:updated" & "user:updated")
 
     Student->>Server: 2. Confirms Attendance with Device GPS (POST /api/attendance/checkin)
@@ -234,23 +241,22 @@ sequenceDiagram
     Server-->>LecturerPC: Socket.IO emit("poll:results_updated", tallies)
 ```
 
-### 2.4 Live Lecture Recording / Upload -> LLM Draft Summary -> Lecturer Publish
+### 2.4 Live Lecture Recording / Audio-Video Upload -> LLM Draft Summary -> Lecturer Publish
 
 ```mermaid
 sequenceDiagram
     actor LecturerPC as 🖥️ Lecturer PC
     participant Server as ⚙️ Express + Socket.IO
-    participant QASvc as 💬 QAService
     participant LLM as 🤖 LLMService
     actor Student as 📱 Enrolled Students
 
-    LecturerPC->>LecturerPC: Clicks "Start Recording" (Web Speech / Audio) or Uploads File
-    LecturerPC->>Server: POST /api/summaries/generate {courseId, sessionId, title, transcript}
-    Server->>QASvc: getQuestionsByCourse(courseId) [Fetches live session Q&A]
-    Server->>LLM: generateLectureSummary(transcript, liveQuestions, title)
-    LLM-->>Server: Structured Markdown Summary (Draft, is_published = 0)
-    Server-->>LecturerPC: Returns Draft Summary for Lecturer Review/Editing
-    LecturerPC->>Server: PATCH /api/summaries/:id/publish {summaryMarkdown}
+    LecturerPC->>LecturerPC: Clicks "Start Recording" (MediaRecorder + Web Speech) or Uploads Audio/Video/Transcript
+    Note over LecturerPC: Large audio/video files are compressed client-side to compact WAV via OfflineAudioContext
+    LecturerPC->>Server: POST /api/summaries/generate {courseId, title, transcript, mediaBase64, mediaMimeType}
+    Server->>LLM: generateLectureSummary({courseId, title, transcript, mediaBase64, mediaMimeType})
+    LLM-->>Server: Structured Markdown & LaTeX Summary (Draft, is_published = 0)
+    Server-->>LecturerPC: Returns Draft Summary for Lecturer Review/Editing (rendered with Marked.js + KaTeX)
+    LecturerPC->>Server: PATCH /api/summaries/:id/publish {summaryMarkdown, title}
     Server-->>Student: Socket.IO emit("summary:published") — Appears on Course Page by Date
 ```
 

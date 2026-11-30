@@ -90,12 +90,19 @@ class AttendanceService {
    * Auto-enrolls a student in the course (triggered on first-lecture QR scan)
    */
   enrollStudent(courseId, studentId) {
-    this.db
+    const insertRes = this.db
       .prepare('INSERT OR IGNORE INTO enrollments (course_id, student_id) VALUES (?, ?)')
       .run(courseId, studentId);
-    return this.db
+    const enrollment = this.db
       .prepare('SELECT * FROM enrollments WHERE course_id = ? AND student_id = ?')
       .get(courseId, studentId);
+    if (enrollment) {
+      Object.defineProperty(enrollment, 'newlyEnrolled', {
+        value: insertRes.changes > 0,
+        enumerable: false
+      });
+    }
+    return enrollment;
   }
 
   /**
@@ -111,10 +118,13 @@ class AttendanceService {
       throw new Error('No matching lecture session found for this QR code.');
     }
     const enrollment = this.enrollStudent(session.course_id, studentId);
+    const newlyEnrolled = Boolean(enrollment && enrollment.newlyEnrolled);
     const course = this.getCourseById(session.course_id);
     const updatedSession = this.getSessionWithStats(session.id);
     return {
       enrolled: true,
+      newlyEnrolled,
+      alreadyEnrolled: !newlyEnrolled,
       enrollment,
       course,
       session: updatedSession
@@ -412,7 +422,8 @@ class AttendanceService {
     }
 
     // Auto-enroll the student in the course immediately upon scanning a valid session QR code
-    this.enrollStudent(session.course_id, studentId);
+    const enrollment = this.enrollStudent(session.course_id, studentId);
+    const newlyEnrolled = Boolean(enrollment && enrollment.newlyEnrolled);
 
     if (!session.is_active) {
       throw new Error('This lecture session is closed and no longer accepting live check-ins.');
@@ -476,6 +487,7 @@ class AttendanceService {
         session_id: session.id,
         course_id: session.course_id,
         student_id: studentId,
+        newly_enrolled: newlyEnrolled,
         distance_meters: distanceMeters,
         max_distance_meters: updatedSession.max_distance_meters,
         gps_required: Boolean(updatedSession.gps_required !== 0),

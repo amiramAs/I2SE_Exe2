@@ -14,9 +14,9 @@ LiveClass AI employs a **Layered Service-Oriented Architecture (SOA)** combined 
      - **Lecturer Desktop Dashboard (`ADMIN` Projector View)**
      - **Lecturer Mobile Companion (`ADMIN` Smartphone Camera & Remote Control)**
      - **Student Mobile Web App (`STUDENT` View)**
-   - Client-side AI & Media modules: High-resolution canvas pipeline with on-demand photo preview toggle, dual-model local fallback detector (`@vladmandic/face-api` SSD MobileNetV1 + TensorFlow.js `coco-ssd`), Web Audio chime synthesizer, Web Notifications bridge, HTML5 Geolocation, and Web Speech / Audio Recorder.
+   - Client-side UI, AI & Media modules: Persisted Light/Dark Mode theme switcher (`data-theme` + `localStorage`), SPA History API URL routing (`/` $\leftrightarrow$ `/?courseId=<id>` with `popstate` and async sequence guards), high-resolution canvas pipeline with on-demand photo preview toggle, dual-model local fallback detector (`@vladmandic/face-api` SSD MobileNetV1 + TensorFlow.js `coco-ssd`), Web Audio chime synthesizer, Web Notifications + Service Worker (`sw.js`) bridge, HTML5 Geolocation, `MediaRecorder` + Web Speech API + `OfflineAudioContext` WAV compressor, and `Marked.js` + `KaTeX` Markdown/LaTeX renderer.
 2. **Controller & Real-Time Transport Layer (`src/server.js`)**:
-   - Express REST API controllers + Socket.IO room-based event broadcaster (`course:<id>` and `session:<id>`).
+   - Express REST API controllers + Socket.IO real-time event broadcaster (`io.emit(...)`).
 3. **Domain Service Layer (`src/services/`)**:
    - Encapsulated OOP business logic classes: `AuthService`, `AttendanceService`, `QAService`, `PollService`, `LLMService`, `HomeworkService`, and `UserManagementService`.
 4. **Data Access & Persistence Layer (`src/db/database.js`)**:
@@ -28,27 +28,28 @@ LiveClass AI employs a **Layered Service-Oriented Architecture (SOA)** combined 
 
 ```mermaid
 flowchart TB
-    subgraph Client_Tier["Presentation Tier (Browser / Mobile PWA)"]
+    subgraph Client_Tier["Presentation Tier (Browser / Mobile Web)"]
         LP["🖥️ Lecturer Projector UI"]
         LM["📱 Lecturer Mobile Camera UI"]
         SM["📱 Student Mobile UI"]
-        TF["👁️ TensorFlow.js COCO-SSD & Audio/Notification Engine"]
+        TF["👁️ Face-API + COCO-SSD, Marked/KaTeX, Audio & OS Push Engine"]
     end
 
     subgraph Application_Tier["Application Tier (Node.js / Express / Socket.IO)"]
         API["REST API Router & Socket.IO Hub (server.js)"]
         AUTH["AuthService\n(Google OAuth, Email/Password)"]
         ATT["AttendanceService\n(QR, Haversine GPS, Photo Audit, History Filter, CSV)"]
-        QA["QAService\n(Live Anonymous/Named Q&A, Offline Replies)"]
-        POLL["PollService\n(Multiple-Choice Polls, Projector Results)"]
+        QA["QAService\n(Live Anonymous/Named Q&A, Threads, History CSV)"]
+        POLL["PollService\n(Single & Multi-Select Polls, Projector Results)"]
         LLM["LLMService\n(Lecture Summarizer, Vision Counter, Peer Homework Comparator)"]
-        HW["HomeworkService\n(GitHub Repo Fetcher, File/Text Store)"]
+        HW["HomeworkService\n(Guideline Files/Links, Submissions, Grades CSV)"]
+        UM["UserManagementService\n(Roles, Enrollments, User Activity Profiles)"]
     end
 
     subgraph Data_Tier["Data & External Services Tier"]
         SQL[("SQLite Database\n(database.sqlite)")]
-        GAPI["Google OAuth & Gemini 2.5 API"]
-        GH["GitHub REST API\n(Repo Inspector)"]
+        GAPI["Google OAuth & Gemini API"]
+        GH["External URLs & GitHub REST API\n(Guideline & Link Fetcher)"]
     end
 
     LP <--> API
@@ -63,12 +64,15 @@ flowchart TB
     API --> POLL
     API --> LLM
     API --> HW
+    API --> UM
 
     AUTH --> SQL
     ATT --> SQL
     QA --> SQL
     POLL --> SQL
+    LLM --> SQL
     HW --> SQL
+    UM --> SQL
 
     AUTH --> GAPI
     LLM --> GAPI
@@ -82,7 +86,7 @@ flowchart TB
 
 | Component Class | File Location | Core Responsibilities |
 | :--- | :--- | :--- |
-| **`DatabaseManager`** | `src/db/database.js` | Initializes SQLite schema, executes parameterized queries, and seeds realistic courses, students (from lecturer's roster), sessions, and sample GitHub homework repositories. |
+| **`DatabaseManager`** | `src/db/database.js` | Initializes the 12-table SQLite schema and column migrations, executes parameterized queries, and idempotently seeds the built-in lecturer & demo accounts (`1234amiram@gmail.com`, `admin@test.com`, `test1..3@test.com`) while keeping courses, sessions, polls, and assignments clean for live demos. |
 | **`AuthService`** | `src/services/AuthService.js` | Verifies Google OAuth tokens, registers/authenticates email+password users (scrypt hashes), resolves per-user `STUDENT`/`ADMIN` roles, and issues signed session tokens. |
 | **`AttendanceService`** | `src/services/AttendanceService.js` | Manages immediate multi-course auto-enrollment on session QR scan (`extractQrToken`, `enrollStudentByQrToken`, `enrollStudent`), creates live sessions, computes Haversine GPS distance with a configurable deviation radius (`updateSessionMaxDistance`), supports GPS bypass mode for shelters/jamming (`setSessionGpsRequired`), automatically calibrates inaccurate lecturer PC coordinates to the centroid of the student cluster when $\ge 5$ students check in within a 50m radius (`tryAutoCenterLecturerOnStudentCluster` / `centerLecturerOnStudents`), processes mobile-to-PC classroom photo headcounts, flags over-registration alerts, supports manual attendance toggling, filters attendance history by student across all lectures, and generates CSV/Excel exports. |
 | **`QAService`** | `src/services/QAService.js` | Handles live and offline student questions (with optional anonymity and projector dismissal), multi-reply threads (`question_replies`), lecturer/student replies that trigger real-time `question:replied` OS push notifications to the student who asked, multi-filter Lecturer Question History (`getQuestionHistory`), and CSV history export (`exportQuestionsCSV`). |

@@ -16,7 +16,7 @@ This step-by-step script is designed for presenting **LiveClass AI** live in cla
 
 ### Minute 0:00 – 1:30 | Sign-In, Course Directory Landing Screen & Multi-Course Dashboard
 1. Open the general site link (`http://localhost:3000/`) and sign in on the laptop as the lecturer — with **Google** (`1234amiram@gmail.com`) or with email/password (`admin@test.com` / `1234`).
-2. Point out that entering via the **general link (`/`)** opens the **Course Directory (`📚 Course Directory`) screen**, displaying all courses (`CS-204 — Software Engineering & Deep Design`, `CS-301 — Algorithms & Data Structures`) with their live session status, description, enrolled student count, and a **`+ New Course`** button. (Users can return to this directory at any time via **`📚 All Courses`** in the sidebar, while scanning a session/poll QR code jumps directly into that course!).
+2. Point out that entering via the **general link (`/`)** opens the **Course Directory (`📚 Course Directory`) screen**, displaying all courses with their live session status, description, enrolled student count, and a **`+ New Course`** button (on a fresh database, click **`+ New Course`** to create e.g. `CS-204 — Software Engineering & Deep Design` live in seconds!). Users can return to this directory at any time via **`📚 All Courses`** in the sidebar, while scanning a session/poll QR code jumps directly into that course.
 3. Click **`Enter Course →`** on a course card (or use the sidebar **Active Course Switcher**). Use `admin@test.com` (lecturer) on the laptop and `test1@test.com` / `test2@test.com` / `test3@test.com` (students) on other devices — password `1234`.
 4. Set the desired **GPS Deviation Radius (`📏 Radius (m)`, e.g., `60m`)** and click **"▶ Start Class"** -> the system captures the classroom GPS coordinates and projects a large **Session QR Code** on the projector. Point out the resilient location controls in the session header:
    - **`📏 Radius (m)`**: Can be changed even during an active session to immediately recalculate student proximity.
@@ -29,7 +29,7 @@ This step-by-step script is designed for presenting **LiveClass AI** live in cla
 2. **Phone-to-PC AI Classroom Photo Audit**:
    - On your smartphone or laptop (signed in as an `ADMIN` account), tap **"📷 Take / Upload Class Photo"** (or **"🎥 Camera"**) and upload/capture a real classroom photo.
    - Gemini Vision detects every person's head/face in the high-resolution image, applies the **+10% occlusion compensation balancer**, and updates the **Lecturer's Laptop Screen (Projector)** live via Socket.IO with a **Red Discrepancy Alert** when `Registered Students > Counted in Photo`!
-   - Click the **"🖼️ הצג תמונה (Show Photo)"** toggle button to reveal or hide the compact annotated classroom photo with numbered green bounding boxes (`#1`, `#2`, ...) without cluttering the screen.
+   - Click the **"🖼️ Show Photo"** toggle button to reveal or hide the compact annotated classroom photo with numbered green bounding boxes (`#1`, `#2`, ...) without cluttering the screen.
 3. **Manual Edit, Student History Filter & CSV Export**:
    - Manually toggle a student's attendance status in the live table.
    - Switch to the **"Attendance History & Filter"** view, filter by a single student across all lectures of the semester, and click **"Export CSV (Excel)"**.
@@ -47,9 +47,9 @@ This step-by-step script is designed for presenting **LiveClass AI** live in cla
 2. Show that students can vote either **directly inside their open session screen** or via the **dedicated Poll QR Code**.
 3. Vote from the student phone (selecting one or multiple options): notice that the student's phone only shows **"Vote Recorded"** (no chart spoilers!), while the **Live Bar Chart** animates in real time on the lecturer's projector screen.
 
-### Minute 7:00 – 8:30 | Feature 4: Live Recording / Upload & ML Summary with Approval
-1. Click **"Start Recording"** on the lecturer dashboard and speak a couple of sentences (or upload a lecture recording/transcript).
-2. Click **"Generate AI Summary"** -> show how the LLM produces a structured summary that **automatically includes the live Q&A questions asked during the lecture**.
+### Minute 7:00 – 8:30 | Feature 4: Live Recording / Audio-Video Upload & Multimodal ML Summary with Approval
+1. Click **"⏺ Start Recording"** on the lecturer dashboard and speak a couple of sentences (or upload an audio/video lecture recording or transcript file).
+2. Click **"✨ Summarize Lecture"** -> show how the multimodal LLM produces a structured Markdown & LaTeX summary draft rendered cleanly with `Marked.js` + `KaTeX`.
 3. Edit a line in the draft and click **"Publish to Course"** -> on a student device (e.g. `test1@test.com`) show the published summary listed under the course's Lecture Summaries tab by date.
 
 ### Minute 8:30 – 10:00 | Feature 5: Multi-Disciplinary Homework, Guideline File/Link, Optional Deadline & Rigorous LLM Peer Comparison
@@ -65,4 +65,4 @@ This step-by-step script is designed for presenting **LiveClass AI** live in cla
 1. **End-to-End Requirement Traceability**: Every single feature from both the lecturer's assignment specification and our product specification (`אפיון מטלה 2.docx`) was formally specified (Tools Report, SoW, SRS, Use Cases, Architecture, UML Class & Sequence Diagrams, Testing Strategy) and implemented in a cohesive full-stack web application.
 2. **Effective Anti-Spoofing Without Hurtful Friction (KISS)**: Combining a single start-of-class QR scan (which also auto-enrolls students on Lecture 1) with Haversine GPS proximity verification and a live **Phone-to-PC AI Classroom Photo Counter** gives the lecturer immediate situational awareness of attendance fraud while retaining full manual control and per-student historical filtering.
 3. **Projector-Aware Classroom Ergonomics**: Designing Live Q&A (with Web Audio + OS notifications + projector popups) and KISS Polls (student phone confirmation + projector-only live charts) around the reality that the lecturer's laptop is connected to the classroom projector eliminates awkward context switching.
-4. **Pedagogical AI Integration**: Rather than generic video summaries or isolated grading, LiveClass AI integrates live classroom questions into lecture summaries (with lecturer approval before publishing) and empowers students to request on-demand LLM homework feedback benchmarked anonymously against their classmates.
+4. **Pedagogical AI Integration**: Rather than generic video summaries or isolated grading, LiveClass AI turns live or uploaded lecture recordings into structured Markdown & LaTeX summaries (with lecturer approval before publishing) and empowers students to request on-demand LLM homework feedback benchmarked anonymously against their classmates.

@@ -149,7 +149,15 @@ describe('LiveClass AI — End-to-End Software Components & OOP Classes Verifica
 
     const enrollViaQr = attendanceService.enrollStudentByQrToken(fullQrUrl, student1.id);
     assert.equal(enrollViaQr.enrolled, true);
+    assert.equal(enrollViaQr.newlyEnrolled, true, 'First QR scan should report newlyEnrolled=true');
+    assert.equal(enrollViaQr.alreadyEnrolled, false);
     assert.equal(enrollViaQr.course.id, secondCourse.id);
+
+    // Subsequent QR scans for the same course must NOT report newlyEnrolled=true again
+    const repeatEnrollViaQr = attendanceService.enrollStudentByQrToken(fullQrUrl, student1.id);
+    assert.equal(repeatEnrollViaQr.enrolled, true);
+    assert.equal(repeatEnrollViaQr.newlyEnrolled, false, 'Repeated QR scan must report newlyEnrolled=false');
+    assert.equal(repeatEnrollViaQr.alreadyEnrolled, true);
     assert.equal(
       attendanceService.getCoursesForUser(student1.id, 'STUDENT').some((c) => c.id === secondCourse.id),
       true,

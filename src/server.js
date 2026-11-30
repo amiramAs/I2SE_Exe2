@@ -572,8 +572,14 @@ function createApp(dbPath) {
 
   app.post('/api/polls', async (req, res) => {
     try {
-      const { courseId, sessionId, question, options } = req.body;
-      const poll = pollService.createPoll(Number(courseId), sessionId ? Number(sessionId) : null, question, options);
+      const { courseId, sessionId, question, options, allowMultiple } = req.body;
+      const poll = pollService.createPoll(
+        Number(courseId),
+        sessionId ? Number(sessionId) : null,
+        question,
+        options,
+        Boolean(allowMultiple)
+      );
       const pollUrl = `${getBaseUrl(req)}/?pollId=${poll.id}&courseId=${courseId}`;
       const qrDataUrl = await QRCode.toDataURL(pollUrl, { errorCorrectionLevel: 'M', margin: 1, width: 220 });
 
@@ -585,8 +591,10 @@ function createApp(dbPath) {
           course_id: poll.course_id,
           question: poll.question,
           options: poll.options,
+          allow_multiple: Boolean(poll.allow_multiple),
           is_active: true,
-          my_vote: null
+          my_vote: null,
+          my_votes: []
         },
         lecturerPoll: enriched
       });
@@ -599,8 +607,9 @@ function createApp(dbPath) {
   app.post('/api/polls/:id/vote', (req, res) => {
     try {
       const pollId = Number(req.params.id);
-      const { studentId, optionIndex } = req.body;
-      const confirmation = pollService.castVote(pollId, Number(studentId), Number(optionIndex));
+      const { studentId, optionIndex, optionIndices } = req.body;
+      const selection = Array.isArray(optionIndices) ? optionIndices : Number(optionIndex);
+      const confirmation = pollService.castVote(pollId, Number(studentId), selection);
       const updatedLecturerPoll = pollService.getPollForLecturer(pollId);
 
       // Push live bar-chart update exclusively to Lecturer screen
